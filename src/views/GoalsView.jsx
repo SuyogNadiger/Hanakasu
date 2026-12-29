@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import {
-  Plus, Trash2, Pencil, AlertTriangle, Settings, ChevronDown, ChevronUp,
+  Archive, Plus, Pencil, AlertTriangle, Settings, ChevronDown, ChevronUp,
   TrendingUp, Bell
 } from 'lucide-react';
 import { formatDateDisplay, formatINR, parseLocalDateISO } from '../engine/financeEngine';
@@ -13,7 +13,8 @@ export default function GoalsView({
   onAddGoal,
   onUpdateGoal,
   onContributeGoal,
-  onDeleteGoal,
+  onArchiveGoal,
+  onRestoreGoal,
   onDispatchAlert
 }) {
   const [name, setName] = useState('');
@@ -22,14 +23,16 @@ export default function GoalsView({
 
   const [editingGoalId, setEditingGoalId] = useState(null);
   const [editDraft, setEditDraft] = useState({});
+  const [goalEditError, setGoalEditError] = useState("");
   const [contribMap, setContribMap] = useState({});
   const contributionAccounts = finState.computedAccounts.filter((account) => account.isLiquid);
-  const [contributionAccountId, setContributionAccountId] = useState(
-    contributionAccounts[0]?.id || '',
-  );
+  const [contributionAccountId, setContributionAccountId] = useState('');
+  const preferredContributionAccount =
+    contributionAccounts.find((account) => Number(account.currentBalance) > 0) ||
+    contributionAccounts[0];
   const contributionAccount =
     contributionAccounts.find((account) => account.id === contributionAccountId) ||
-    contributionAccounts[0];
+    preferredContributionAccount;
 
   const [shortfallAlert, setShortfallAlert] = useState(null);
 
@@ -45,7 +48,9 @@ export default function GoalsView({
   const [analysisGoalId, setAnalysisGoalId] = useState(null);
 
   // Issue 6: Mobile collapsible create form
-  const hasGoals = data.goals.length > 0;
+  const activeGoals = (data.goals || []).filter((goal) => !goal.isArchived);
+  const archivedGoals = (data.goals || []).filter((goal) => goal.isArchived);
+  const hasGoals = activeGoals.length > 0;
   const [createFormOpen, setCreateFormOpen] = useState(!hasGoals);
 
   const handleContributeAttempt = (goal) => {
@@ -90,7 +95,7 @@ export default function GoalsView({
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6 sm:space-y-8">
       <div className="border-b hm-border pb-4 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <span className="text-[10px] font-bold uppercase tracking-widest hm-text-muted">
@@ -138,7 +143,7 @@ export default function GoalsView({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (!name.trim() || !targetAmount) return;
+              if (!name.trim() || !Number.isFinite(Number(targetAmount)) || Number(targetAmount) <= 0) return;
               onAddGoal({
                 id: 'goal_' + Date.now(),
                 name: name.trim(),
@@ -164,6 +169,8 @@ export default function GoalsView({
             <input
               type="number"
               required
+              min="0.01"
+              step="0.01"
               placeholder="Target Amount (₹)"
               value={targetAmount}
               onChange={(e) => setTargetAmount(e.target.value)}
@@ -187,13 +194,14 @@ export default function GoalsView({
 
       {/* Goals List */}
       <div className="divide-y hm-border border-y">
-        {data.goals.map(g => {
+        {activeGoals.map(g => {
           const pct = g.targetAmount > 0 ? Math.min(100, Math.round((g.savedAmount / g.targetAmount) * 100)) : 0;
           const isEditing = editingGoalId === g.id;
 
           return (
             <div key={g.id} className="py-6 space-y-4">
               {isEditing ? (
+                <>
                 <div className="p-4 rounded-2xl border hm-surface hm-border grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs">
                   <div>
                     <label className="text-[10px] hm-text-muted block mb-1">Goal Title</label>
@@ -208,6 +216,8 @@ export default function GoalsView({
                     <label className="text-[10px] hm-text-muted block mb-1">Saved (₹)</label>
                     <input
                       type="number"
+                      min="0"
+                      step="0.01"
                       value={editDraft.savedAmount}
                       onChange={(e) => setEditDraft({ ...editDraft, savedAmount: Number(e.target.value) })}
                       className="hm-input font-mono-num w-full rounded-lg px-3 py-2"
@@ -217,6 +227,8 @@ export default function GoalsView({
                     <label className="text-[10px] hm-text-muted block mb-1">Target (₹)</label>
                     <input
                       type="number"
+                      min="0.01"
+                      step="0.01"
                       value={editDraft.targetAmount}
                       onChange={(e) => setEditDraft({ ...editDraft, targetAmount: Number(e.target.value) })}
                       className="hm-input font-mono-num w-full rounded-lg px-3 py-2"
@@ -235,22 +247,44 @@ export default function GoalsView({
                     <button
                       type="button"
                       onClick={() => {
+                        const saved = Number(editDraft.savedAmount);
+                        const target = Number(editDraft.targetAmount);
+                        if (
+                          !String(editDraft.name || "").trim() ||
+                          !Number.isFinite(saved) ||
+                          saved < 0 ||
+                          !Number.isFinite(target) ||
+                          target <= 0
+                        ) {
+                          setGoalEditError("Enter a goal name, a target above ₹0, and a non-negative saved amount.");
+                          return;
+                        }
+                        setGoalEditError("");
                         onUpdateGoal(g.id, editDraft);
                         setEditingGoalId(null);
                       }}
-                      className="flex-1 py-2 rounded-lg hm-btn-primary font-extrabold cursor-pointer"
+                      className="min-h-11 flex-1 rounded-lg hm-btn-primary py-2 font-extrabold cursor-pointer"
                     >
                       Save
                     </button>
                     <button
                       type="button"
-                      onClick={() => setEditingGoalId(null)}
-                      className="px-3 py-2 rounded-lg border hm-border cursor-pointer"
+                      onClick={() => {
+                        setEditingGoalId(null);
+                        setGoalEditError("");
+                      }}
+                      className="min-h-11 px-3 py-2 rounded-lg border hm-border cursor-pointer"
                     >
                       Cancel
                     </button>
                   </div>
                 </div>
+                {goalEditError && (
+                  <p role="alert" className="text-xs font-semibold text-rose-500">
+                    {goalEditError}
+                  </p>
+                )}
+                </>
               ) : (
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                   <div className="space-y-1.5 flex-1">
@@ -269,14 +303,17 @@ export default function GoalsView({
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <input
                       type="number"
+                      min="0.01"
+                      step="0.01"
                       placeholder="Contribute ₹"
                       value={contribMap[g.id] || ''}
                       onChange={(e) => setContribMap({ ...contribMap, [g.id]: e.target.value })}
-                      className="hm-input font-mono-num w-36 rounded-xl px-3 py-2 outline-none"
+                      className="hm-input font-mono-num min-h-11 w-36 rounded-xl px-3 py-2 outline-none"
                     />
                     <button
+                      type="button"
                       onClick={() => handleContributeAttempt(g)}
-                      className="px-3.5 py-2 rounded-xl hm-btn-primary font-bold flex items-center gap-1.5 cursor-pointer"
+                      className="min-h-11 rounded-xl hm-btn-primary px-3.5 py-2 font-bold flex items-center gap-1.5 cursor-pointer"
                     >
                       <Plus size={14} /> Contribute
                     </button>
@@ -287,7 +324,9 @@ export default function GoalsView({
                         type="button"
                         onClick={() => setGearOpenId(gearOpenId === g.id ? null : g.id)}
                         title="Goal options"
-                        className="p-2 rounded-xl border hm-elevated hm-border hm-text-muted hover:opacity-100 cursor-pointer"
+                        aria-label={`${g.name} options`}
+                        aria-expanded={gearOpenId === g.id}
+                        className="min-h-11 min-w-11 rounded-xl border hm-elevated hm-border hm-text-muted hover:opacity-100 cursor-pointer"
                       >
                         <Settings size={14} />
                       </button>
@@ -301,6 +340,7 @@ export default function GoalsView({
                             role="menuitem"
                             onClick={() => {
                               setGearOpenId(null);
+                              setGoalEditError("");
                               setEditingGoalId(g.id);
                               setEditDraft({ ...g });
                             }}
@@ -337,11 +377,11 @@ export default function GoalsView({
                             role="menuitem"
                             onClick={() => {
                               setGearOpenId(null);
-                              onDeleteGoal(g.id);
+                              onArchiveGoal(g.id);
                             }}
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                            className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-rose-500 hover:bg-rose-500/10 cursor-pointer"
                           >
-                            <Trash2 size={13} /> Delete Goal
+                            <Archive size={13} /> Archive Goal
                           </button>
                         </div>
                       )}
@@ -353,6 +393,33 @@ export default function GoalsView({
           );
         })}
       </div>
+
+      {archivedGoals.length > 0 && (
+        <details className="rounded-2xl border hm-border hm-surface">
+          <summary className="min-h-11 cursor-pointer px-4 py-3 text-xs font-bold">
+            Archived goals ({archivedGoals.length}) · excluded from net worth
+          </summary>
+          <div className="divide-y hm-border border-t px-4">
+            {archivedGoals.map((goal) => (
+              <div key={goal.id} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="text-sm font-bold">{goal.name}</p>
+                  <p className="text-[11px] hm-text-muted">
+                    Saved {formatINR(goal.savedAmount, hideBalances)} · contributions remain in the ledger.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onRestoreGoal(goal.id)}
+                  className="min-h-11 rounded-xl border hm-border px-3 py-2 text-xs font-bold cursor-pointer"
+                >
+                  Restore goal
+                </button>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
 
       {/* Issue 6: Reminder Modal */}
       {reminderGoalId && (() => {

@@ -49,12 +49,14 @@ export default function TransactionModal({
   const [date, setDate] = useState(() => editingTx?.date || getTodayISO());
   const initialTime = editingTx?.time || getCurrentTimeStr();
   const [timeInput, setTimeInput] = useState(() => toTimeInputValue(initialTime));
-  const [accountId, setAccountId] = useState(() =>
-    editingTx?.accountId ||
-    primaryAccountId ||
-    computedAccounts.find((account) => account.type !== 'credit')?.id ||
-    '',
-  );
+  const [accountId, setAccountId] = useState(() => {
+    if (editingTx) return editingTx.accountId || '';
+    return (
+      primaryAccountId ||
+      computedAccounts.find((account) => account.type !== 'credit')?.id ||
+      ''
+    );
+  });
   const [toAccountId, setToAccountId] = useState(() =>
     editingTx?.isEmergencyReserveContribution || editingTx?.toAccountId === 'liquid_mf'
       ? 'emergency_reserve'
@@ -76,7 +78,10 @@ export default function TransactionModal({
     return computedAccounts
       .filter(acc => {
         if (acc.type === 'liquid_mf') return false;
-        if ((type === 'income' || type === 'transfer') && acc.type === 'credit') {
+        if (
+          ['income', 'transfer', 'goal_contrib', 'investment_contrib'].includes(type) &&
+          acc.type === 'credit'
+        ) {
           return false;
         }
         return true;
@@ -93,7 +98,9 @@ export default function TransactionModal({
 
   const selectedAccountId = allowedSourceAccounts.some(acc => acc.id === accountId)
     ? accountId
-    : allowedSourceAccounts[0]?.id || '';
+    : editingTx
+      ? ''
+      : allowedSourceAccounts[0]?.id || '';
   const selectedSourceAccount = computedAccounts.find(
     (account) => account.id === selectedAccountId,
   );
@@ -128,6 +135,11 @@ export default function TransactionModal({
   const activeCategoryObj = useMemo(() => {
     return relevantCategories.find(c => c.id === categoryId) || null;
   }, [relevantCategories, categoryId]);
+  const isLinkedContributionEdit = Boolean(
+    editingTx &&
+      ((type === 'goal_contrib' && editingTx.goalId) ||
+        (type === 'investment_contrib' && editingTx.linkedInvestmentId)),
+  );
   const magicParsed = useMemo(
     () => smartParseMagicInput(magicInput, categories, computedAccounts, primaryAccountId),
     [magicInput, categories, computedAccounts, primaryAccountId],
@@ -191,13 +203,17 @@ export default function TransactionModal({
       return;
     }
 
-    if (type !== 'transfer' && !activeCategoryObj) {
+    if (type !== 'transfer' && !isLinkedContributionEdit && !activeCategoryObj) {
       setErrorMsg('Select a category before saving.');
       return;
     }
 
     if (!selectedAccountId) {
-      setErrorMsg('Add an account before saving this transaction.');
+      setErrorMsg(
+        editingTx
+          ? 'Choose the correct active account before saving this transaction.'
+          : 'Add an account before saving this transaction.',
+      );
       return;
     }
 
@@ -216,11 +232,18 @@ export default function TransactionModal({
     const balanceAvailable =
       (Number(sourceAcc?.currentBalance) || 0) +
       (editingTx?.accountId === selectedAccountId &&
-      ['expense', 'transfer'].includes(editingTx.type)
+      ['expense', 'transfer', 'goal_contrib', 'investment_contrib'].includes(editingTx.type)
         ? Number(editingTx.amount) || 0
         : 0);
     if (
-      ['expense', 'transfer'].includes(type) &&
+      ['goal_contrib', 'investment_contrib'].includes(type) &&
+      (!sourceAcc?.isLiquid || evaluatedAmount > balanceAvailable)
+    ) {
+      setErrorMsg('Choose a liquid account with enough available balance for this contribution.');
+      return;
+    }
+    if (
+      ['expense', 'transfer', 'goal_contrib', 'investment_contrib'].includes(type) &&
       Number(sourceAcc?.reservedAmount) > 0 &&
       evaluatedAmount > balanceAvailable
     ) {
@@ -248,7 +271,11 @@ export default function TransactionModal({
       accountId: selectedAccountId,
       toAccountId: type === 'transfer' ? actualDestinationId : null,
       isEmergencyReserveContribution,
-      categoryId: type === 'transfer' ? 'transfer' : activeCategoryObj.id,
+      categoryId: type === 'transfer'
+        ? 'transfer'
+        : isLinkedContributionEdit
+          ? editingTx.categoryId
+          : activeCategoryObj.id,
       subcategory:
         type === 'transfer'
           ? isEmergencyReserveContribution
@@ -262,6 +289,10 @@ export default function TransactionModal({
           ? 'Cash'
           : 'UPI / GPay',
       description: finalDesc,
+      ...(editingTx?.goalId ? { goalId: editingTx.goalId } : {}),
+      ...(editingTx?.linkedInvestmentId
+        ? { linkedInvestmentId: editingTx.linkedInvestmentId }
+        : {}),
       starred: editingTx ? Boolean(editingTx.starred) : false,
       createdAt: editingTx?.createdAt
     });
@@ -300,20 +331,27 @@ export default function TransactionModal({
           )}
 
           {/* 1. TYPE SWITCHER */}
-          <div className="grid grid-cols-3 p-1 rounded-xl border hm-elevated hm-border font-bold">
-            {['income', 'expense', 'transfer'].map(t => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setType(t)}
-                className={`py-2 rounded-lg capitalize transition cursor-pointer ${
-                  type === t ? 'hm-btn-primary shadow-xs' : 'hm-text-muted hover:opacity-100'
-                }`}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
+          {isLinkedContributionEdit ? (
+            <p className="rounded-xl border hm-border hm-elevated px-3 py-2.5 text-xs font-semibold">
+              {type === 'goal_contrib' ? 'Goal contribution' : 'Investment contribution'} ·
+              linked total updates when you save
+            </p>
+          ) : (
+            <div className="grid grid-cols-3 p-1 rounded-xl border hm-elevated hm-border font-bold">
+              {['income', 'expense', 'transfer'].map(t => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setType(t)}
+                  className={`min-h-11 rounded-lg capitalize transition cursor-pointer ${
+                    type === t ? 'hm-btn-primary shadow-xs' : 'hm-text-muted hover:opacity-100'
+                  }`}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+          )}
 
           <div className="grid min-w-0 grid-cols-2 items-stretch gap-1.5 sm:flex sm:gap-2">
             <div className="grid min-w-0 grid-cols-2 gap-1.5">
@@ -359,13 +397,24 @@ export default function TransactionModal({
                 {type === 'income'
                   ? 'Credited To'
                   : type === 'transfer'
-                  ? 'Transfer From'
-                  : 'Paying From'}
+                    ? 'Transfer From'
+                    : ['goal_contrib', 'investment_contrib'].includes(type)
+                      ? 'Contribution From'
+                      : 'Paying From'}
               </span>
               <span className="max-w-[55%] truncate text-right font-semibold normal-case">
-                {selectedSourceAccount?.name}
+                {selectedSourceAccount?.name || (editingTx ? 'Choose an account' : '')}
               </span>
             </label>
+            {editingTx && !selectedAccountId && (
+              <p
+                role="alert"
+                className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] leading-relaxed"
+              >
+                This transaction's original account is no longer available. Choose
+                the correct account below; Hanakasu Mantri will not guess.
+              </p>
+            )}
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
               {allowedSourceAccounts.map(acc => {
                 const selected = selectedAccountId === acc.id;
@@ -405,6 +454,15 @@ export default function TransactionModal({
               <label className="text-[10px] font-bold uppercase tracking-wider hm-text-muted flex items-center gap-1.5">
                 <ArrowRight size={12} /> Transfer To (Including Emergency Reserve)
               </label>
+              {editingTx && !selectedToAccountId && (
+                <p
+                  role="alert"
+                  className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] leading-relaxed"
+                >
+                  This transfer's destination is unavailable. Choose the correct
+                  destination before saving.
+                </p>
+              )}
               <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
                 {allowedDestinationTabs.map(dest => {
                   const selected = selectedToAccountId === dest.id;
@@ -486,7 +544,7 @@ export default function TransactionModal({
           </div>
 
           {/* 6. CATEGORY & SUBCATEGORY CHIPS */}
-          {type !== 'transfer' && (
+          {type !== 'transfer' && !isLinkedContributionEdit && (
             <div className="space-y-3 pt-2 border-t hm-border">
               <div>
                 <label className="text-[10px] font-bold uppercase tracking-wider hm-text-muted block mb-1.5">

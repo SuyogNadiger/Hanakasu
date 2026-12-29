@@ -43,10 +43,10 @@ export function subscribeToUserData(uid, onData, onError) {
   };
 }
 
-export async function saveUserData(uid, data) {
+export async function saveUserData(uid, data, expectedRevision) {
   validateUserUid(uid);
   getCurrentUser(uid);
   const serializableData = JSON.parse(JSON.stringify(data));
   const { saveFirestoreUserData } = await import("./firestoreClient.js");
-  await saveFirestoreUserData(uid, serializableData);
+  return saveFirestoreUserData(uid, serializableData, expectedRevision);
 }

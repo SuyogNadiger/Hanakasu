@@ -18,6 +18,7 @@ export default function Header({
   alertCount,
   syncStatus,
   syncError,
+  showQuickEntry,
   onManualCloudSync,
   onSignOut,
   onOpenQuickAdd,
@@ -25,6 +26,7 @@ export default function Header({
 }) {
   const [mobileTrayOpen, setMobileTrayOpen] = useState(false);
   const isDark = theme === 'dark';
+  const hasSyncIssue = syncStatus === 'error' || syncStatus === 'conflict';
 
   return (
     <header className="sticky top-0 z-20 border-b hm-surface hm-border backdrop-blur-xl">
@@ -64,14 +66,17 @@ export default function Header({
           <button
             type="button"
             onClick={onManualCloudSync}
-            title={syncStatus === 'error'
+            disabled={syncStatus === 'conflict'}
+            title={syncStatus === 'conflict'
+              ? 'Resolve the cloud sync conflict below'
+              : syncStatus === 'error'
               ? `Cloud sync failed: ${syncError || 'Click to retry'}`
               : `Cloud Sync: ${syncStatus === 'syncing' ? 'Syncing...' : 'Synced across devices (Click to refresh)'}`}
-            className="p-2 rounded-xl border hm-elevated hm-border flex items-center gap-1.5 text-[11px] font-bold cursor-pointer"
+            className="min-h-11 rounded-xl border hm-elevated hm-border flex items-center gap-1.5 px-2 text-[11px] font-bold cursor-pointer disabled:cursor-not-allowed"
           >
             {syncStatus === 'syncing' ? (
               <RefreshCw size={14} className="animate-spin" />
-            ) : syncStatus === 'error' ? (
+            ) : hasSyncIssue ? (
               <AlertCircle size={14} className="text-rose-500" />
             ) : (
               <Cloud size={14} className={syncStatus === 'synced' ? 'text-emerald-500' : 'hm-text-muted'} />
@@ -79,19 +84,24 @@ export default function Header({
             <span className="hidden md:inline">
               {syncStatus === 'syncing'
                 ? 'Syncing'
-                : syncStatus === 'error'
-                  ? 'Sync failed'
+                : syncStatus === 'conflict'
+                  ? 'Conflict'
+                  : syncStatus === 'error'
+                    ? 'Sync failed'
                   : 'Synced'}
             </span>
           </button>
 
-          <button
-            onClick={onOpenQuickAdd}
-            className="px-3.5 py-2 rounded-xl hm-btn-primary font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-xs"
-          >
-            <Plus size={14} strokeWidth={2.5} />
-            <span>Entry</span>
-          </button>
+          {showQuickEntry && (
+            <button
+              type="button"
+              onClick={onOpenQuickAdd}
+              className="min-h-11 lg:hidden rounded-xl hm-btn-primary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
+            >
+              <Plus size={16} strokeWidth={2.5} />
+              <span>New entry</span>
+            </button>
+          )}
 
           <div className="hidden sm:flex items-center gap-2">
             <button
@@ -145,8 +155,11 @@ export default function Header({
           </div>
 
           <button
+            type="button"
+            aria-expanded={mobileTrayOpen}
+            aria-label={mobileTrayOpen ? 'Close header tools' : 'Open header tools'}
             onClick={() => setMobileTrayOpen(!mobileTrayOpen)}
-            className="sm:hidden p-2 rounded-xl border hm-elevated hm-border cursor-pointer relative"
+            className="sm:hidden min-h-11 min-w-11 rounded-xl border hm-elevated hm-border cursor-pointer relative"
             title="Header Tools"
           >
             {mobileTrayOpen ? <X size={16} /> : <SlidersHorizontal size={16} />}
@@ -177,7 +190,7 @@ export default function Header({
                 onToggleHide();
                 setMobileTrayOpen(false);
               }}
-              className="py-2 rounded-xl border hm-border flex flex-col items-center gap-1 font-semibold"
+              className="min-h-11 rounded-xl border hm-border flex flex-col items-center gap-1 font-semibold"
             >
               {hideBalances ? <EyeOff size={15} /> : <Eye size={15} />}
               <span className="text-[10px]">{hideBalances ? 'Show ₹' : 'Hide ₹'}</span>
@@ -188,7 +201,7 @@ export default function Header({
                 onToggleTheme();
                 setMobileTrayOpen(false);
               }}
-              className="py-2 rounded-xl border hm-border flex flex-col items-center gap-1 font-semibold"
+              className="min-h-11 rounded-xl border hm-border flex flex-col items-center gap-1 font-semibold"
             >
               {isDark ? <Sun size={15} /> : <Moon size={15} />}
               <span className="text-[10px]">{isDark ? 'Light' : 'Dark'}</span>
@@ -199,7 +212,7 @@ export default function Header({
                 onNavigate('autopay');
                 setMobileTrayOpen(false);
               }}
-              className="py-2 rounded-xl border hm-border flex flex-col items-center gap-1 font-semibold"
+              className="min-h-11 rounded-xl border hm-border flex flex-col items-center gap-1 font-semibold"
             >
               <Bell size={15} />
               <span className="text-[10px]">Alerts ({alertCount})</span>
@@ -210,7 +223,7 @@ export default function Header({
                 onNavigate('profile');
                 setMobileTrayOpen(false);
               }}
-              className="py-2 rounded-xl border hm-border flex flex-col items-center gap-1 font-semibold"
+              className="min-h-11 rounded-xl border hm-border flex flex-col items-center gap-1 font-semibold"
             >
               <UserCheck size={15} />
               <span className="text-[10px]">Profile</span>
@@ -218,7 +231,7 @@ export default function Header({
             <button
               type="button"
               onClick={onSignOut}
-              className="py-2 rounded-xl border hm-border flex flex-col items-center gap-1 font-semibold"
+              className="min-h-11 rounded-xl border hm-border flex flex-col items-center gap-1 font-semibold"
             >
               <LogOut size={15} />
               <span className="text-[10px]">Sign out</span>

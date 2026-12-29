@@ -13,6 +13,8 @@ import {
 import {
   computeFinancialState,
   evaluateMathExpression,
+  getCreditCardBalanceAfterTransactionChange,
+  getMonthlyExpenseAfterTransactionChange,
   getNextRecurrenceDateISO,
   smartParseMagicInput,
 } from "./financeEngine.js";
@@ -80,6 +82,33 @@ test("bank reserve is removed from spendable balance but counted once in net wor
   assert.equal(state.computedAccounts[0].currentBalance, 2800);
   assert.equal(state.emergencyReserveBalance, 1200);
   assert.equal(state.totalAssets, 4000);
+});
+
+test("archived accounts and holdings retain source data but are excluded from current totals", () => {
+  const data = {
+    accounts: [
+      { id: "bank_active", type: "bank", openingBalance: 1000 },
+      { id: "bank_archived", type: "bank", openingBalance: 5000, isArchived: true },
+    ],
+    transactions: [
+      { id: "old_tx", type: "expense", amount: 5000, accountId: "bank_archived", date: "2026-01-01" },
+    ],
+    investments: [
+      { id: "inv_active", investedAmount: 100, currentValue: 200 },
+      { id: "inv_archived", investedAmount: 400, currentValue: 900, isArchived: true },
+    ],
+    goals: [
+      { id: "goal_active", savedAmount: 100 },
+      { id: "goal_archived", savedAmount: 700, isArchived: true },
+    ],
+  };
+  const state = computeFinancialState(data, "2026-01");
+
+  assert.deepEqual(state.computedAccounts.map((account) => account.id), ["bank_active"]);
+  assert.equal(state.totalInvestmentValue, 200);
+  assert.equal(state.totalGoalsSaved, 100);
+  assert.equal(state.totalAssets, 1300);
+  assert.equal(data.transactions.length, 1);
 });
 
 test("reserve transfers route to the configured bank and lock the transferred amount", () => {
@@ -204,6 +233,56 @@ test("custom autopay frequency advances by its configured number of days", () =>
   assert.throws(
     () => getNextRecurrenceDateISO("2026-01-30", "Every N days", 0),
     /positive number of days/,
+  );
+});
+
+test("monthly recurrence returns to its original day after a short month", () => {
+  const februaryDate = getNextRecurrenceDateISO("2026-01-31", "Monthly", 0, 31);
+
+  assert.equal(februaryDate, "2026-02-28");
+  assert.equal(getNextRecurrenceDateISO(februaryDate, "Monthly", 0, 31), "2026-03-31");
+});
+
+test("monthly savings and chart values use each month's income minus expenses", () => {
+  const state = computeFinancialState(
+    {
+      accounts: [],
+      transactions: [
+        { id: "jan_income", type: "income", amount: 3000, date: "2026-01-02" },
+        { id: "jan_expense", type: "expense", amount: 1000, date: "2026-01-03" },
+        { id: "feb_income", type: "income", amount: 4000, date: "2026-02-02" },
+        { id: "feb_expense", type: "expense", amount: 3500, date: "2026-02-03" },
+      ],
+    },
+    "2026-02",
+  );
+
+  assert.equal(state.monthlySavings, 500);
+  assert.equal(state.savingsRate, 12.5);
+  assert.equal(state.cashFlowSeries.find((month) => month.key === "2026-01").saved, 2000);
+  assert.equal(state.cashFlowSeries.find((month) => month.key === "2026-02").saved, 500);
+});
+
+test("editing a transaction recalculates budget and card totals without double counting", () => {
+  const previous = {
+    type: "expense",
+    amount: 80,
+    accountId: "card_1",
+    date: "2026-02-10",
+  };
+  const updated = { ...previous, amount: 120 };
+
+  assert.equal(
+    getMonthlyExpenseAfterTransactionChange(500, previous, updated, "2026-02"),
+    540,
+  );
+  assert.equal(
+    getMonthlyExpenseAfterTransactionChange(500, previous, updated, "2026-01"),
+    500,
+  );
+  assert.equal(
+    getCreditCardBalanceAfterTransactionChange(300, previous, updated, "card_1"),
+    340,
   );
 });
 

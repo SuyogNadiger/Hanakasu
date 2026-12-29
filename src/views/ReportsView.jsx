@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Pencil, Check, Plus, Trash2, X } from 'lucide-react';
+import { Archive, Pencil, Check, Plus, RotateCcw, X } from 'lucide-react';
 import { formatINR } from '../engine/financeEngine';
 import { BrandLogo } from '../components/Sidebar';
 
@@ -8,15 +8,13 @@ export default function ReportsView({
   data,
   hideBalances,
   onAlterBalance,
-  onAlterLiquidMf,
   onUpdateEmergencyReserve,
   onWithdrawEmergencyReserve,
   onAddInvestment,
   onUpdateInvestment,
-  onDeleteInvestment
+  onArchiveInvestment,
+  onRestoreInvestment
 }) {
-  const [editingLiquidMf, setEditingLiquidMf] = useState(false);
-  const [liquidMfInput, setLiquidMfInput] = useState('');
   const [reserveSettingsOpen, setReserveSettingsOpen] = useState(false);
   const [reserveDraft, setReserveDraft] = useState({
     name: data.emergencyReserve?.name || 'Emergency Reserve',
@@ -25,6 +23,8 @@ export default function ReportsView({
   });
   const [withdrawalAmount, setWithdrawalAmount] = useState('');
   const bankAccounts = finState.computedAccounts.filter((account) => account.type === 'bank');
+  const activeInvestments = (data.investments || []).filter((investment) => !investment.isArchived);
+  const archivedInvestments = (data.investments || []).filter((investment) => investment.isArchived);
   const [withdrawalAccountId, setWithdrawalAccountId] = useState(bankAccounts[0]?.id || '');
 
   const [editingInvId, setEditingInvId] = useState(null);
@@ -35,12 +35,6 @@ export default function ReportsView({
 
   const [newInvName, setNewInvName] = useState('');
   const [newInvType, setNewInvType] = useState('Mutual Fund (SIP)');
-  const [newInvMode, setNewInvMode] = useState('SIP (Monthly)');
-  const [newInvAmount, setNewInvAmount] = useState('');
-  const [newInvCurrentValue, setNewInvCurrentValue] = useState('');
-  const [newInvSipAmount, setNewInvSipAmount] = useState('');
-  const [newInvSipDay, setNewInvSipDay] = useState('1');
-  const [newInvAccountId, setNewInvAccountId] = useState(bankAccounts[0]?.id || '');
 
   const {
     netWorth,
@@ -48,17 +42,27 @@ export default function ReportsView({
     totalLiabilities,
     allSpendableLiquidBalance,
     liquidMfBalance,
-    liquidMfGrossBalance,
     emergencyReserveBalance,
     emergencyReserveShortfall,
     totalInvestedCost,
     totalInvestmentValue,
     computedAccounts
   } = finState;
-  const reserveSourceName = data.emergencyReserve?.sourceAccountId || 'Not specified';
+  const reserveSourceId = data.emergencyReserve?.sourceAccountId;
+  const reserveSourceAccount = (data.accounts || []).find((account) => account.id === reserveSourceId);
+  const reserveSourceName = reserveSourceId === 'liquid_mf'
+    ? 'Liquid fund'
+    : reserveSourceAccount?.name
+      ? `${reserveSourceAccount.name}${reserveSourceAccount.isArchived ? ' (archived)' : ''}`
+      : reserveSourceId
+        ? 'Unavailable source'
+        : 'Not specified';
+  const reserveDraftSourceIsAvailable =
+    reserveDraft.sourceAccountId === 'liquid_mf' ||
+    bankAccounts.some((account) => account.id === reserveDraft.sourceAccountId);
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-8 sm:space-y-10">
       {/* 1. CLEAN NET WORTH SUMMARY HEADER */}
       <section className="border-b hm-border pb-8">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-end">
@@ -197,35 +201,48 @@ export default function ReportsView({
                   required
                   value={reserveDraft.name}
                   onChange={(event) => setReserveDraft({ ...reserveDraft, name: event.target.value })}
-                  className="hm-input mt-1 w-full rounded-lg px-2.5 py-2 text-xs normal-case"
+                  className="hm-input mt-1 min-h-11 w-full rounded-lg px-2.5 py-2 text-xs normal-case"
                 />
               </label>
-              <label className="text-[10px] font-bold uppercase hm-text-muted">
+              <label className="text-xs font-bold hm-text-muted">
                 Saved in
-                <input
-                  type="text"
+                <select
                   required
-                  placeholder="e.g. Liquid fund, FD in SBI, PPF..."
                   value={reserveDraft.sourceAccountId}
                   onChange={(event) => setReserveDraft({ ...reserveDraft, sourceAccountId: event.target.value })}
-                  className="hm-input mt-1 w-full rounded-lg px-2.5 py-2 text-xs normal-case"
-                />
+                  className="hm-input mt-1 min-h-11 w-full rounded-lg px-2.5 py-2 text-xs normal-case"
+                >
+                  {!reserveDraftSourceIsAvailable && (
+                    <option value={reserveDraft.sourceAccountId} disabled>
+                      Saved source unavailable — choose a valid source
+                    </option>
+                  )}
+                  <option value="liquid_mf">Liquid fund</option>
+                  {bankAccounts.map((account) => (
+                    <option key={account.id} value={account.id}>{account.name}</option>
+                  ))}
+                </select>
+                {!reserveDraftSourceIsAvailable && (
+                  <span className="mt-1 block text-[11px] font-medium normal-case text-amber-500">
+                    The saved source is no longer available. Choose a liquid fund or active bank account.
+                  </span>
+                )}
               </label>
-              <label className="text-[10px] font-bold uppercase hm-text-muted">
+              <label className="text-xs font-bold hm-text-muted">
                 Amount to lock
                 <input
                   required
                   type="number"
                   min="0"
-                  step="any"
+                  step="0.01"
                   value={reserveDraft.amount}
                   onChange={(event) => setReserveDraft({ ...reserveDraft, amount: event.target.value })}
-                  className="hm-input mt-1 w-full rounded-lg px-2.5 py-2 text-xs normal-case"
+                  className="hm-input mt-1 min-h-11 w-full rounded-lg px-2.5 py-2 text-xs normal-case"
                 />
               </label>
 
               <div className="flex items-end sm:col-span-2">
-                <button type="submit" className="rounded-lg hm-btn-primary px-3 py-2 text-xs font-bold cursor-pointer">
+                <button type="submit" className="min-h-11 rounded-lg hm-btn-primary px-3 py-2 text-xs font-bold cursor-pointer">
                   Save reserve settings
                 </button>
               </div>
@@ -262,16 +279,16 @@ export default function ReportsView({
                   type="number"
                   min="0.01"
                   max={emergencyReserveBalance}
-                  step="any"
+                  step="0.01"
                   value={withdrawalAmount}
                   onChange={(event) => setWithdrawalAmount(event.target.value)}
-                  className="hm-input mt-1 w-full rounded-lg px-2.5 py-2 text-xs normal-case"
+                  className="hm-input mt-1 min-h-11 w-full rounded-lg px-2.5 py-2 text-xs normal-case"
                 />
               </label>
               <button
                 type="submit"
                 disabled={!bankAccounts.length || emergencyReserveBalance <= 0}
-                className="rounded-lg hm-btn-primary px-3 py-2 text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className="min-h-11 rounded-lg hm-btn-primary px-3 py-2 text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Withdraw reserve
               </button>
@@ -286,7 +303,7 @@ export default function ReportsView({
       )}
 
       {/* 3. SIMPLIFIED MUTUAL FUNDS & GOLD PORTFOLIO (Point 12: No Gain/Loss Clutter) */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-10">
+      <section className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:gap-10">
         <div className="lg:col-span-7 space-y-4">
           <div className="flex items-center justify-between border-b hm-border pb-3">
             <div>
@@ -303,7 +320,7 @@ export default function ReportsView({
           </div>
 
           <div className="divide-y hm-border border-b">
-            {data.investments.map(inv => {
+            {activeInvestments.map(inv => {
               const isEditing = editingInvId === inv.id;
               return (
                 <div key={inv.id} className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
@@ -393,10 +410,13 @@ export default function ReportsView({
                         <Pencil size={13} />
                       </button>
                       <button
-                        onClick={() => onDeleteInvestment(inv.id)}
-                        className="p-1.5 hm-text-muted hover:text-rose-500 cursor-pointer"
+                        type="button"
+                        onClick={() => onArchiveInvestment(inv.id)}
+                        aria-label={`Archive ${inv.name}`}
+                        title="Archive holding; keep its linked history"
+                        className="min-h-11 min-w-11 rounded-lg hm-text-muted hover:text-rose-500 cursor-pointer"
                       >
-                        <Trash2 size={14} />
+                        <Archive size={14} className="mx-auto" />
                       </button>
                     </div>
                   )}
@@ -404,6 +424,33 @@ export default function ReportsView({
               );
             })}
           </div>
+
+          {archivedInvestments.length > 0 && (
+            <details className="rounded-2xl border hm-border hm-surface">
+              <summary className="min-h-11 cursor-pointer px-4 py-3 text-xs font-bold">
+                Archived holdings ({archivedInvestments.length}) · excluded from totals
+              </summary>
+              <div className="divide-y hm-border border-t px-4">
+                {archivedInvestments.map((investment) => (
+                  <div key={investment.id} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <p className="text-sm font-bold">{investment.name}</p>
+                      <p className="text-[11px] hm-text-muted">
+                        Ledger contributions are retained.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onRestoreInvestment(investment.id)}
+                      className="min-h-11 rounded-xl border hm-border px-3 py-2 text-xs font-bold cursor-pointer"
+                    >
+                      <RotateCcw size={13} className="mr-1.5 inline" /> Restore
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
 
           {/* Simple Add Holding Row */}
           <form
@@ -421,26 +468,28 @@ export default function ReportsView({
               });
               setNewInvName('');
             }}
-            className="flex gap-2 pt-1 text-xs"
+            className="grid grid-cols-1 gap-2 pt-1 text-xs sm:grid-cols-[minmax(0,1fr)_auto_auto]"
           >
             <input
               type="text"
               placeholder="Add Fund or Stock..."
+              aria-label="Holding name"
               value={newInvName}
               onChange={(e) => setNewInvName(e.target.value)}
-              className="hm-input flex-1 rounded-xl px-3.5 py-2 outline-none"
+              className="hm-input min-h-11 w-full rounded-xl px-3.5 py-2 outline-none"
             />
             <select
+              aria-label="Holding type"
               value={newInvType}
               onChange={(e) => setNewInvType(e.target.value)}
-              className="hm-input rounded-xl px-3 py-2 outline-none"
+              className="hm-input min-h-11 w-full rounded-xl px-3 py-2 outline-none"
             >
               <option value="Mutual Fund (SIP)">Mutual Fund</option>
               <option value="Gold ETF / Equity">Stocks / Gold</option>
             </select>
             <button
               type="submit"
-              className="px-4 py-2 rounded-xl hm-btn-primary font-extrabold flex items-center gap-1 cursor-pointer"
+              className="min-h-11 justify-center rounded-xl hm-btn-primary px-4 py-2 font-extrabold flex items-center gap-1 cursor-pointer"
             >
               <Plus size={14} /> Add
             </button>

@@ -61,13 +61,13 @@ export default function OverviewView({
       balance: finState.emergencyReserveBalance,
       group: 'Wealth',
     },
-    ...(data.investments || []).map(investment => ({
+    ...(data.investments || []).filter(investment => !investment.isArchived).map(investment => ({
       id: `investment:${investment.id}`,
       name: investment.name || 'Investment',
       balance: Number(investment.currentValue ?? investment.investedAmount) || 0,
       group: 'Wealth',
     })),
-    ...(data.goals || []).map(goal => ({
+    ...(data.goals || []).filter(goal => !goal.isArchived).map(goal => ({
       id: `goal:${goal.id}`,
       name: goal.name || 'Savings goal',
       balance: Number(goal.savedAmount) || 0,
@@ -122,8 +122,15 @@ export default function OverviewView({
     .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt)
     .slice(0, 5);
 
-  const getAccount = (id) =>
-    finState.computedAccounts.find(a => a.id === id) || { name: 'Liquid MF', brand: 'liquid' };
+  const getAccount = (id) => {
+    if (id === 'liquid_mf') return { name: 'Liquid MF', brand: 'liquid' };
+    const account = data.accounts.find((item) => item.id === id);
+    if (!account) return { name: 'Unknown account', brand: 'bank' };
+    return {
+      ...account,
+      name: account.isArchived ? `${account.name} (archived)` : account.name,
+    };
+  };
   const getCategory = (id) => data.categories.find(c => c.id === id);
 
   return (

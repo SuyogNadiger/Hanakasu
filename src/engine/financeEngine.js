@@ -125,6 +125,7 @@ export function getNextRecurrenceDateISO(
   dateStr,
   frequency = "Monthly",
   intervalDays = 0,
+  anchorDay,
 ) {
   const base = parseLocalDateISO(dateStr) || new Date();
   if (frequency === "Every N days") {
@@ -152,8 +153,52 @@ export function getNextRecurrenceDateISO(
     targetMonth.getMonth() + 1,
     0,
   ).getDate();
-  const targetDay = Math.min(base.getDate(), lastDay);
+  const requestedAnchorDay = Number(anchorDay);
+  const stableDay =
+    Number.isInteger(requestedAnchorDay) &&
+    requestedAnchorDay >= 1 &&
+    requestedAnchorDay <= 31
+      ? requestedAnchorDay
+      : base.getDate();
+  const targetDay = Math.min(stableDay, lastDay);
   return `${targetMonth.getFullYear()}-${String(targetMonth.getMonth() + 1).padStart(2, "0")}-${String(targetDay).padStart(2, "0")}`;
+}
+
+export function getMonthlyExpenseAfterTransactionChange(
+  currentTotal,
+  previousTransaction,
+  nextTransaction,
+  monthKey,
+) {
+  const previousAmount =
+    previousTransaction?.type === "expense" &&
+    previousTransaction.date?.startsWith(monthKey)
+      ? Number(previousTransaction.amount) || 0
+      : 0;
+  const nextAmount =
+    nextTransaction?.type === "expense" &&
+    nextTransaction.date?.startsWith(monthKey)
+      ? Number(nextTransaction.amount) || 0
+      : 0;
+  return Number((Number(currentTotal) - previousAmount + nextAmount).toFixed(2));
+}
+
+export function getCreditCardBalanceAfterTransactionChange(
+  currentBalance,
+  previousTransaction,
+  nextTransaction,
+  accountId,
+) {
+  const previousAmount =
+    previousTransaction?.type === "expense" &&
+    previousTransaction.accountId === accountId
+      ? Number(previousTransaction.amount) || 0
+      : 0;
+  const nextAmount =
+    nextTransaction?.type === "expense" && nextTransaction.accountId === accountId
+      ? Number(nextTransaction.amount) || 0
+      : 0;
+  return Number((Number(currentBalance) - previousAmount + nextAmount).toFixed(2));
 }
 
 function normalizeSearchText(value) {
@@ -717,7 +762,7 @@ export function computeFinancialState(
 
   const accountMap = {};
   accounts.forEach((acc) => {
-    if (acc.type === "liquid_mf") return;
+    if (acc.type === "liquid_mf" || acc.isArchived) return;
     const typeInfo =
       ACCOUNT_TYPES.find((t) => t.id === acc.type) || ACCOUNT_TYPES[0];
     accountMap[acc.id] = {
@@ -892,9 +937,7 @@ export function computeFinancialState(
   const isOverBudgetLimit =
     monthlySpendLimit > 0 && monthlyExpense > monthlySpendLimit;
 
-  const monthlySavings = Number(
-    (allSpendableLiquidBalance + liquidMfBalance).toFixed(2),
-  );
+  const monthlySavings = Number((monthlyIncome - monthlyExpense).toFixed(2));
   const savingsRate =
     monthlyIncome > 0
       ? Number(((monthlySavings / monthlyIncome) * 100).toFixed(1))
@@ -919,7 +962,7 @@ export function computeFinancialState(
       label,
       income: m.income,
       expense: m.expense,
-      saved: monthlySavings,
+      saved: Number((m.income - m.expense).toFixed(2)),
       isSelected: key === selectedMonth,
     });
   }
@@ -957,16 +1000,18 @@ export function computeFinancialState(
     })
     .sort((a, b) => b.spent - a.spent);
 
-  const totalInvestedCost = investments.reduce(
+  const activeInvestments = investments.filter((investment) => !investment.isArchived);
+  const activeGoals = goals.filter((goal) => !goal.isArchived);
+  const totalInvestedCost = activeInvestments.reduce(
     (s, i) => s + (Number(i.investedAmount) || 0),
     0,
   );
-  const totalInvestmentValue = investments.reduce(
+  const totalInvestmentValue = activeInvestments.reduce(
     (sum, investment) =>
       sum + (Number(investment.currentValue ?? investment.investedAmount) || 0),
     0,
   );
-  const totalGoalsSaved = goals.reduce(
+  const totalGoalsSaved = activeGoals.reduce(
     (s, g) => s + (Number(g.savedAmount) || 0),
     0,
   );

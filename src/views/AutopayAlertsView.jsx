@@ -20,6 +20,23 @@ import {
 } from "../engine/financeEngine";
 import CalendarDatePicker from "../components/CalendarDatePicker";
 
+const createAutopayRuleId = () =>
+  `auto_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+const getAlertLogDisplayMessage = (message) => {
+  if (
+    typeof message !== "string" ||
+    !message.startsWith("Standing Instruction Executed:")
+  ) {
+    return message;
+  }
+
+  return `${message
+    .replace("Standing Instruction Executed:", "Legacy scheduled ledger entry:")
+    .replace(" deducted for ", " recorded for ")
+    .replace("Next scheduled deduction:", "Next reminder date:")} The app did not move money.`;
+};
+
 export default function AutopayAlertsView({
   data,
   finState,
@@ -37,6 +54,7 @@ export default function AutopayAlertsView({
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState("SIP");
   const [amount, setAmount] = useState("");
+  const [formError, setFormError] = useState("");
   const [frequency, setFrequency] = useState("Monthly");
   const [intervalDays, setIntervalDays] = useState("");
   const [deductDate, setDeductDate] = useState(getTodayISO());
@@ -44,13 +62,12 @@ export default function AutopayAlertsView({
   const [rulesOpen, setRulesOpen] = useState(
     () => !window.matchMedia("(max-width: 639px)").matches,
   );
-  const [accountId, setAccountId] = useState(
-    data.accounts.find((account) => account.type !== "credit")?.id || "",
-  );
+  const [accountId, setAccountId] = useState("");
 
   // Point 2: Full Edit State for Any Existing Rule via Pencil Icon
   const [editingRuleId, setEditingRuleId] = useState(null);
   const [ruleDraft, setRuleDraft] = useState({});
+  const [ruleError, setRuleError] = useState("");
 
   // Point 5: Monthly Spend Limit (Budget Alert) Editor
   const [editingLimit, setEditingLimit] = useState(false);
@@ -62,18 +79,40 @@ export default function AutopayAlertsView({
   const [mDate, setMDate] = useState(getTodayISO());
 
   const spendableBanks = (data.accounts || []).filter(
-    (a) => a.type !== "credit",
+    (a) => a.type !== "credit" && !a.isArchived,
+  );
+  const preferredFundingAccount =
+    finState.computedAccounts.find(
+      (account) =>
+        spendableBanks.some((candidate) => candidate.id === account.id) &&
+        Number(account.currentBalance) > 0,
+    ) || spendableBanks[0];
+  const selectedAccountId = spendableBanks.some(
+    (account) => account.id === accountId,
+  )
+    ? accountId
+    : preferredFundingAccount?.id || "";
+  const selectedFundingAccount = finState.computedAccounts.find(
+    (account) => account.id === selectedAccountId,
+  );
+  const availableFundingBalance = Number(
+    selectedFundingAccount?.currentBalance || 0,
+  );
+  const amountExceedsAvailable =
+    Number(amount) > 0 && Number(amount) > availableFundingBalance;
+  const activeInvestments = (data.investments || []).filter(
+    (investment) => !investment.isArchived,
   );
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-8 sm:space-y-10">
       <div className="border-b hm-border pb-4 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <span className="text-[10px] font-bold uppercase tracking-widest hm-text-muted">
-            Standing Instructions, Budget Guard & Automated Email Advisory
+            Scheduled Ledger Entries, Budget Guard & Email Reminders
           </span>
           <h1 className="text-2xl font-extrabold tracking-tight mt-0.5">
-            Autopay Rules & Email Alerts
+            Scheduled Entries & Email Alerts
           </h1>
         </div>
         <div className="flex flex-wrap gap-2 text-xs">
@@ -160,12 +199,18 @@ export default function AutopayAlertsView({
         )}
       </section>
 
-      {/* 1. STANDING AUTO-DEDUCTION INSTRUCTIONS (Point 1 & Point 2) */}
+      <p className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-relaxed">
+        These rules record scheduled entries in this ledger; they do not contact
+        your bank or move money. Check with your bank or investment provider to
+        confirm an actual payment.
+      </p>
+
+      {/* 1. SCHEDULED LEDGER ENTRIES */}
       <section className="space-y-4">
         <div className="flex items-center gap-2">
           <CalendarClock size={17} />
           <h2 className="text-sm font-extrabold uppercase tracking-wider">
-            Fixed Auto-Deducting Rules (SIPs, EMIs, Insurance & Subscriptions)
+            Scheduled Ledger Entries (SIPs, EMIs, Insurance & Subscriptions)
           </h2>
           <button
             type="button"
@@ -183,17 +228,32 @@ export default function AutopayAlertsView({
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (!spendableBanks.some((account) => account.id === selectedAccountId)) {
+              setFormError("Add or choose an active cash or bank account first.");
+              return;
+            }
             if (
               !title.trim() ||
-              !amount ||
+              !Number.isFinite(Number(amount)) ||
+              Number(amount) <= 0 ||
               !deductDate ||
               (frequency === "Every N days" &&
                 (!Number.isInteger(Number(intervalDays)) || Number(intervalDays) < 1)) ||
-              (category === "SIP" && !linkedInvestmentId)
-            ) return;
+              (category === "SIP" &&
+                !(data.investments || []).some(
+                  (investment) =>
+                    investment.id === linkedInvestmentId &&
+                    !investment.isArchived,
+                ) &&
+                linkedInvestmentId !== "__create__")
+            ) {
+              setFormError("Complete the rule details with valid amounts and links.");
+              return;
+            }
+            setFormError("");
             const dayNum = Number(deductDate.split("-")[2]) || 1;
             onAddAutopay({
-              id: "auto_" + Date.now(),
+              id: createAutopayRuleId(),
               title: title.trim(),
               category,
               amount: Number(amount),
@@ -203,7 +263,7 @@ export default function AutopayAlertsView({
                 : {}),
               deductDate,
               deductDay: dayNum,
-              accountId,
+              accountId: selectedAccountId,
               ...(category === "SIP" ? { linkedInvestmentId } : {}),
             });
             setTitle("");
@@ -237,6 +297,8 @@ export default function AutopayAlertsView({
             <input
               type="number"
               required
+              min="0.01"
+              step="0.01"
               placeholder="₹ Amount"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
@@ -278,18 +340,29 @@ export default function AutopayAlertsView({
               required
               value={deductDate}
               onChange={setDeductDate}
-              ariaLabel="Autopay deduction date"
+              ariaLabel="Scheduled ledger date"
               className="min-w-0"
             />
 
             <select
-              value={accountId}
+              required
+              value={selectedAccountId}
               onChange={(e) => setAccountId(e.target.value)}
+              aria-label="Funding account for scheduled ledger entry"
               className="hm-input rounded-xl px-2.5 py-2.5 outline-none"
             >
+              {!spendableBanks.some((account) => account.id === selectedAccountId) && (
+                <option value="" disabled>Select an active account</option>
+              )}
               {spendableBanks.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.name}
+                  {!hideBalances &&
+                    ` - ${formatINR(
+                      finState.computedAccounts.find(
+                        (account) => account.id === a.id,
+                      )?.currentBalance || 0,
+                    )} available`}
                 </option>
               ))}
             </select>
@@ -304,7 +377,7 @@ export default function AutopayAlertsView({
                   className="hm-input mt-1 w-full rounded-xl px-2.5 py-2.5 text-xs"
                 >
                   <option value="">Select a SIP / investment</option>
-                  {(data.investments || []).map((investment) => (
+                  {activeInvestments.map((investment) => (
                     <option key={investment.id} value={investment.id}>
                       {investment.name}
                     </option>
@@ -314,6 +387,25 @@ export default function AutopayAlertsView({
               </label>
             )}
           </div>
+
+          {amountExceedsAvailable && (
+            <p
+              role="status"
+              className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-relaxed"
+            >
+              The selected account currently has{" "}
+              <strong>{formatINR(availableFundingBalance, hideBalances)}</strong>{" "}
+              available, less than this recurring amount. Recording a due entry
+              may put its ledger balance below zero. This app does not check your
+              bank's live balance or move money.
+            </p>
+          )}
+
+          {formError && (
+            <p role="alert" className="text-xs font-semibold text-rose-500">
+              {formError}
+            </p>
+          )}
 
           <button
             type="submit"
@@ -327,8 +419,29 @@ export default function AutopayAlertsView({
         <div className="divide-y hm-border border-y text-xs overflow-x-auto">
           {(data.autopayRules || []).map((rule) => {
             const isEditing = editingRuleId === rule.id;
-            const bankName =
-              data.accounts.find((a) => a.id === rule.accountId)?.name || "Account removed";
+            const missingSipHolding =
+              rule.category === "SIP" &&
+              !activeInvestments.some(
+                (investment) => investment.id === rule.linkedInvestmentId,
+              );
+            const ruleAccount = spendableBanks.find(
+              (account) => account.id === rule.accountId,
+            );
+            const ruleAccountBalance = Number(
+              finState.computedAccounts.find(
+                (account) => account.id === rule.accountId,
+              )?.currentBalance || 0,
+            );
+            const missingRuleAccount = !ruleAccount;
+            const ruleExceedsAvailable =
+              Number(rule.amount) > 0 &&
+              Number(rule.amount) > ruleAccountBalance;
+            const ruleAccountId = spendableBanks.some(
+              (account) => account.id === ruleDraft.accountId,
+            )
+              ? ruleDraft.accountId
+              : "";
+            const bankName = ruleAccount?.name || "Account unavailable";
 
             return (
               <div key={rule.id} className="py-4">
@@ -370,12 +483,40 @@ export default function AutopayAlertsView({
                       </select>
                     </div>
 
+                    {(ruleDraft.category || "SIP") === "SIP" && (
+                      <div>
+                        <label className="text-[10px] hm-text-muted block mb-1">
+                          Linked holding
+                        </label>
+                        <select
+                          required
+                          value={ruleDraft.linkedInvestmentId || ""}
+                          onChange={(e) =>
+                            setRuleDraft({
+                              ...ruleDraft,
+                              linkedInvestmentId: e.target.value,
+                            })
+                          }
+                          className="hm-input w-full rounded-xl px-2.5 py-2"
+                        >
+                          <option value="" disabled>Select a holding</option>
+                          {activeInvestments.map((investment) => (
+                            <option key={investment.id} value={investment.id}>
+                              {investment.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
                     <div>
                       <label className="text-[10px] hm-text-muted block mb-1">
                         Amount (₹)
                       </label>
                       <input
                         type="number"
+                        min="0.01"
+                        step="0.01"
                         value={ruleDraft.amount ?? 0}
                         onChange={(e) =>
                           setRuleDraft({
@@ -428,7 +569,7 @@ export default function AutopayAlertsView({
 
                     <div>
                       <label className="text-[10px] hm-text-muted block mb-1">
-                        Deduction Date
+                        Scheduled date
                       </label>
                       <CalendarDatePicker
                         value={ruleDraft.deductDate || getTodayISO()}
@@ -441,7 +582,7 @@ export default function AutopayAlertsView({
                             deductDay: dNum,
                           });
                         }}
-                        ariaLabel="Autopay deduction date"
+                        ariaLabel="Scheduled ledger date"
                         className="w-full"
                       />
                     </div>
@@ -452,11 +593,8 @@ export default function AutopayAlertsView({
                           Bank
                         </label>
                         <select
-                          value={
-                            ruleDraft.accountId ||
-                            spendableBanks[0]?.id ||
-                            ""
-                          }
+                          required
+                          value={ruleAccountId}
                           onChange={(e) =>
                             setRuleDraft({
                               ...ruleDraft,
@@ -465,41 +603,89 @@ export default function AutopayAlertsView({
                           }
                           className="hm-input w-full rounded-xl px-2 py-2"
                         >
+                          {!ruleAccountId && (
+                            <option value="" disabled>
+                              {spendableBanks.length
+                                ? "Select an active account"
+                                : "Add an active account first"}
+                            </option>
+                          )}
                           {spendableBanks.map((a) => (
                             <option key={a.id} value={a.id}>
                               {a.name}
                             </option>
                           ))}
                         </select>
+                        {!ruleAccountId && (
+                          <p role="alert" className="mt-1 text-[10px] leading-relaxed text-rose-500">
+                            The saved funding account is unavailable. Select the
+                            intended active account before saving.
+                          </p>
+                        )}
                       </div>
                       <button
                         type="button"
+                        disabled={!spendableBanks.length}
                         onClick={() => {
                           if (
                             ruleDraft.frequency === "Every N days" &&
                             (!Number.isInteger(Number(ruleDraft.intervalDays)) ||
                               Number(ruleDraft.intervalDays) < 1)
                           ) {
-                            alert("Enter a repeat interval of at least 1 day.");
+                            setRuleError("Enter a repeat interval of at least 1 day.");
                             return;
                           }
-                          onUpdateAutopay(rule.id, ruleDraft);
+                          const selectedAccountId = ruleAccountId;
+                          if (
+                            !spendableBanks.some(
+                              (account) => account.id === selectedAccountId,
+                            ) ||
+                            !String(ruleDraft.title || "").trim() ||
+                            !Number.isFinite(Number(ruleDraft.amount)) ||
+                            Number(ruleDraft.amount) <= 0 ||
+                            ((ruleDraft.category || "SIP") === "SIP" &&
+                              !activeInvestments.some(
+                                (investment) =>
+                                  investment.id === ruleDraft.linkedInvestmentId,
+                              ))
+                          ) {
+                            setRuleError("Choose an active account and, for SIPs, a linked holding; enter an amount above ₹0.");
+                            return;
+                          }
+                          setRuleError("");
+                          onUpdateAutopay(rule.id, {
+                            ...ruleDraft,
+                            title: String(ruleDraft.title || "").trim(),
+                            amount: Number(ruleDraft.amount),
+                            accountId: selectedAccountId,
+                            ...(ruleDraft.category === "SIP"
+                              ? {}
+                              : { linkedInvestmentId: undefined }),
+                          });
                           setEditingRuleId(null);
                         }}
                         title="Save Rule Changes"
-                        className="p-2.5 rounded-xl hm-btn-primary mt-4 cursor-pointer"
+                        className="min-h-11 min-w-11 rounded-xl hm-btn-primary mt-4 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         <Check size={14} />
                       </button>
                       <button
                         type="button"
-                        onClick={() => setEditingRuleId(null)}
+                        className="min-h-11 min-w-11 rounded-xl border hm-border mt-4 cursor-pointer"
+                        onClick={() => {
+                          setEditingRuleId(null);
+                          setRuleError("");
+                        }}
                         title="Cancel"
-                        className="p-2.5 rounded-xl border hm-border mt-4 cursor-pointer"
                       >
                         <X size={14} />
                       </button>
                     </div>
+                    {ruleError && (
+                      <p role="alert" className="text-xs font-semibold text-rose-500 sm:col-span-2 lg:col-span-6">
+                        {ruleError}
+                      </p>
+                    )}
                   </div>
                 ) : (
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
@@ -513,7 +699,7 @@ export default function AutopayAlertsView({
                         {rule.title}
                       </strong>
                       <span className="hm-text-muted ml-2 block sm:inline">
-                        (Deduction Date:{" "}
+                        (Next ledger date:{" "}
                         <strong>
                           {rule.deductDate
                             ? formatDateDisplay(rule.deductDate)
@@ -522,6 +708,25 @@ export default function AutopayAlertsView({
                         • {bankName})
                       </span>
                     </div>
+
+                    {missingSipHolding && (
+                      <p role="alert" className="mt-2 text-[11px] font-semibold text-rose-500">
+                        This SIP is not linked to an active Wealth holding. Edit the rule to relink it; no ledger entry will be recorded until fixed.
+                      </p>
+                    )}
+                    {missingRuleAccount && (
+                      <p role="alert" className="mt-2 text-[11px] font-semibold text-rose-500">
+                        This rule's funding account is unavailable. Edit the rule and
+                        choose an active account before recording it.
+                      </p>
+                    )}
+                    {ruleAccount && ruleExceedsAvailable && (
+                      <p role="status" className="mt-2 text-[11px] leading-relaxed text-amber-600 dark:text-amber-400">
+                        The rule amount exceeds the current available ledger balance
+                        of {formatINR(ruleAccountBalance, hideBalances)} in {bankName}.
+                        Recording it may put that ledger balance below zero.
+                      </p>
+                    )}
 
                     <div className="flex items-center gap-2 shrink-0 flex-wrap">
                       <span className="font-mono-num font-extrabold text-sm">
@@ -532,6 +737,7 @@ export default function AutopayAlertsView({
                         type="button"
                         onClick={() => {
                           setEditingRuleId(rule.id);
+                          setRuleError("");
                           setRuleDraft({
                             ...rule,
                             deductDate: rule.deductDate || getTodayISO(),
@@ -546,9 +752,11 @@ export default function AutopayAlertsView({
                       <button
                         type="button"
                         onClick={() => onExecuteAutopayNow(rule)}
-                        className="px-3 py-1.5 rounded-lg hm-btn-primary font-bold cursor-pointer"
+                        disabled={missingSipHolding || missingRuleAccount}
+                        title="Record this occurrence in the ledger; no money will be moved"
+                        className="min-h-11 rounded-lg hm-btn-primary px-3 py-1.5 font-bold cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        Deduct & Email
+                        Record now
                       </button>
 
                       <button
@@ -693,7 +901,9 @@ export default function AutopayAlertsView({
                     </span>
                     <span>{log.time}</span>
                   </div>
-                  <p className="font-semibold">{log.message}</p>
+                  <p className="font-semibold">
+                    {getAlertLogDisplayMessage(log.message)}
+                  </p>
                 </div>
               ))
             )}

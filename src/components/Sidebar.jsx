@@ -228,7 +228,7 @@ export default function Sidebar({
         </div>
       </aside>
 
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 border-t hm-surface hm-border backdrop-blur-xl">
+      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 border-t hm-surface hm-border pb-[env(safe-area-inset-bottom)] backdrop-blur-xl">
         {moreOpen && (
           <div
             role="menu"
@@ -242,11 +242,12 @@ export default function Sidebar({
                   key={item.id}
                   type="button"
                   role="menuitem"
+                  aria-current={activeTab === item.id ? 'page' : undefined}
                   onClick={() => {
                     setActiveTab(item.id);
                     setMoreOpen(false);
                   }}
-                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs font-semibold ${
+                    className={`flex min-h-11 w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs font-semibold ${
                     activeTab === item.id ? 'hm-btn-primary font-bold' : 'hm-text-muted'
                   }`}
                 >
@@ -272,13 +273,14 @@ export default function Sidebar({
               <button
                 key={item.id}
                 type="button"
+                aria-current={active ? 'page' : undefined}
                 onClick={() => handlePrimaryTabClick(item.id)}
-                className={`relative flex min-w-0 flex-col items-center justify-center py-1 rounded-lg transition cursor-pointer ${
-                  active ? 'font-extrabold' : 'hm-text-muted'
+                className={`relative flex min-h-11 min-w-0 flex-col items-center justify-center rounded-lg px-0.5 transition cursor-pointer ${
+                  active ? 'font-extrabold hm-text-primary' : 'hm-text-muted'
                 }`}
               >
-                <Icon size={17} />
-                <span className="text-[9px] mt-0.5 tracking-tight">
+                <Icon size={18} />
+                <span className="mt-0.5 text-[10px] tracking-tight">
                   {item.label}
                 </span>
               </button>
@@ -288,15 +290,16 @@ export default function Sidebar({
             type="button"
             aria-expanded={moreOpen}
             aria-haspopup="menu"
+            aria-label={moreOpen ? 'Close more navigation options' : 'Open more navigation options'}
             onClick={() => setMoreOpen(open => !open)}
-            className={`flex min-w-0 flex-col items-center justify-center py-1 rounded-lg transition cursor-pointer ${
+            className={`flex min-h-11 min-w-0 flex-col items-center justify-center rounded-lg px-0.5 transition cursor-pointer ${
               moreOpen || mobileMoreItems.some(item => item.id === activeTab)
-                ? 'font-extrabold'
+                ? 'font-extrabold hm-text-primary'
                 : 'hm-text-muted'
             }`}
           >
-            {moreOpen ? <X size={17} /> : <Menu size={17} />}
-            <span className="mt-0.5 text-[9px] tracking-tight">More</span>
+            {moreOpen ? <X size={18} /> : <Menu size={18} />}
+            <span className="mt-0.5 text-[10px] tracking-tight">More</span>
           </button>
         </div>
       </nav>

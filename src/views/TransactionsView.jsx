@@ -24,6 +24,7 @@ export default function TransactionsView({
   const [typeFilter, setTypeFilter] = useState('all');
   const [accountFilter, setAccountFilter] = useState('all');
   const [starredOnly, setStarredOnly] = useState(false);
+  const [unresolvedOnly, setUnresolvedOnly] = useState(false);
 
   // Gear Menu Dropdown State
   const [openGearId, setOpenGearId] = useState(null);
@@ -38,13 +39,46 @@ export default function TransactionsView({
 
   const getAccount = (id) => {
     if (id === 'liquid_mf') return { name: 'Liquid MF (Savings)', brand: 'liquid' };
-    return accounts.find(a => a.id === id) || { name: 'Account', brand: 'bank' };
+    if (id === 'emergency_reserve') {
+      return {
+        name: data.emergencyReserve?.name || 'Emergency Reserve',
+        brand: 'liquid',
+      };
+    }
+    const account = accounts.find((item) => item.id === id);
+    if (!account) return { name: 'Unknown account', brand: 'bank' };
+    return {
+      ...account,
+      name: account.isArchived ? `${account.name} (archived)` : account.name,
+    };
   };
   const getCategory = useCallback((id) => categories.find(c => c.id === id), [categories]);
+
+  const unresolvedTransactions = useMemo(() => {
+    const knownAccountIds = new Set(accounts.map((account) => account.id));
+    const hasAccount = (id) =>
+      id === 'liquid_mf' ||
+      id === 'emergency_reserve' ||
+      knownAccountIds.has(id);
+
+    return new Set(
+      transactions.filter((tx) => {
+        if (!hasAccount(tx.accountId)) return true;
+        if (tx.type === 'transfer') {
+          return !tx.toAccountId || !hasAccount(tx.toAccountId);
+        }
+        return (
+          tx.type === 'cc_bill_payment' &&
+          (!tx.toAccountId || !hasAccount(tx.toAccountId))
+        );
+      }),
+    );
+  }, [transactions, accounts]);
 
   const filtered = useMemo(() => {
     return transactions
       .filter(tx => {
+        if (unresolvedOnly && !unresolvedTransactions.has(tx)) return false;
         const q = search.toLowerCase();
         const cat = getCategory(tx.categoryId);
         const matchSearch =
@@ -59,7 +93,16 @@ export default function TransactionsView({
         return matchSearch && matchType && matchAcc && matchStar;
       })
       .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
-  }, [transactions, search, typeFilter, accountFilter, starredOnly, getCategory]);
+  }, [
+    transactions,
+    search,
+    typeFilter,
+    accountFilter,
+    starredOnly,
+    unresolvedOnly,
+    unresolvedTransactions,
+    getCategory,
+  ]);
 
   // Summary Totals for Filtered View
   const summaryTotals = useMemo(() => {
@@ -152,6 +195,39 @@ export default function TransactionsView({
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
+      {unresolvedTransactions.size > 0 && (
+        <div
+          role="region"
+          aria-label="Transactions with missing account links"
+          className="flex flex-col gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div>
+            <p className="font-extrabold">
+              {unresolvedTransactions.size} transaction{unresolvedTransactions.size === 1 ? '' : 's'} need account review
+            </p>
+            <p className="mt-1 leading-relaxed">
+              Missing account links can make calculated balances incomplete. Review each row and choose the correct account; the app will not assign one automatically.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !unresolvedOnly;
+              setUnresolvedOnly(next);
+              if (next) {
+                setSearch('');
+                setTypeFilter('all');
+                setAccountFilter('all');
+                setStarredOnly(false);
+              }
+            }}
+            className="shrink-0 rounded-xl border border-amber-500/40 px-3 py-2 font-bold cursor-pointer"
+          >
+            {unresolvedOnly ? 'Show all transactions' : 'Review missing accounts'}
+          </button>
+        </div>
+      )}
+
       {/* 1. TOP SEARCH, FILTER TOGGLE & SUMMARY BAR */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -314,9 +390,15 @@ export default function TransactionsView({
                     const isTransfer = tx.type === 'transfer' || tx.type === 'cc_bill_payment';
 
                     // Compact Primary Title: Category • Subcategory (Point 10)
+                    const isContribution = ['goal_contrib', 'investment_contrib'].includes(tx.type);
+                    const hasArchivedAccount = Boolean(
+                      acc.isArchived || toAcc?.isArchived,
+                    );
                     const primaryTitle = isTransfer
                       ? `${acc.name} → ${toAcc?.name || 'Account'}`
-                      : `${cat?.name || 'Entry'}${tx.subcategory ? ` • ${tx.subcategory}` : ''}`;
+                      : isContribution
+                        ? `${tx.type === 'goal_contrib' ? 'Goal' : 'Investment'} contribution${tx.subcategory ? ` • ${tx.subcategory}` : ''}`
+                        : `${cat?.name || 'Entry'}${tx.subcategory ? ` • ${tx.subcategory}` : ''}`;
 
                     return (
                       <div
@@ -416,17 +498,19 @@ export default function TransactionsView({
 
                                 <button
                                   type="button"
+                                  disabled={hasArchivedAccount}
                                   onClick={() => {
                                     setOpenGearId(null);
                                     onEditTx(tx);
                                   }}
-                                  className="w-full px-3 py-2 rounded-xl text-left font-semibold flex items-center gap-2 hover:bg-[#412D15]/25 cursor-pointer"
+                                  title={hasArchivedAccount ? 'Restore the account before editing this transaction.' : undefined}
+                                  className="min-h-11 w-full rounded-xl px-3 py-2 text-left font-semibold flex items-center gap-2 hover:bg-[#412D15]/25 disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                   <Edit2 size={13} />
                                   <span>Edit Transaction</span>
                                 </button>
 
-                                {tx.type === 'expense' && (
+                                {tx.type === 'expense' && !hasArchivedAccount && (
                                   <button
                                     type="button"
                                     onClick={() => handleOpenSplitModal(tx)}

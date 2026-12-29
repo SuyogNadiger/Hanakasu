@@ -15,6 +15,8 @@ import {
   getCurrentMonthKey,
   getTodayISO,
   getNextRecurrenceDateISO,
+  getMonthlyExpenseAfterTransactionChange,
+  getCreditCardBalanceAfterTransactionChange,
   formatDateDisplay,
   formatINR,
   triggerWorkableAlert,
@@ -36,6 +38,11 @@ import AutopayAlertsView from "./views/AutopayAlertsView";
 import CategoriesView from "./views/CategoriesView";
 import { Lock, BellRing, Plus, Fingerprint } from "lucide-react";
 import { authenticateWithBiometric } from "./utils/biometricUnlock";
+import {
+  applyLinkedContributionChange,
+  linkLegacyContributionTransactions,
+} from "./engine/linkedContributions";
+import { hasUnresolvedDataConflict } from "./data/syncConflict";
 
 const STORAGE_KEY = "hanakasu_manntri_v4";
 const LEGACY_OWNER_UID_KEY = `${STORAGE_KEY}_legacy_owner_uid`;
@@ -77,10 +84,13 @@ function getSyncErrorMessage(error, action = "sync") {
 }
 
 function normalizeAppData(parsed, user) {
-  const normalized = removeLegacyFinancialPresets({
+  const parsedData = { ...parsed };
+  delete parsedData.syncRevision;
+  const cleanedData = removeLegacyFinancialPresets({
     ...INITIAL_APP_DATA,
-    ...parsed,
+    ...parsedData,
   });
+  const normalized = linkLegacyContributionTransactions(cleanedData);
   const emergencyReserve = parsed?.emergencyReserve
     ? { ...INITIAL_APP_DATA.emergencyReserve, ...parsed.emergencyReserve }
     : {
@@ -154,9 +164,18 @@ export default function App({ user, onSignOut }) {
 
   const [syncStatus, setSyncStatus] = useState("syncing");
   const [syncError, setSyncError] = useState("");
+  const [syncConflict, setSyncConflict] = useState(null);
+  const syncConflictRef = useRef(null);
   const dataRef = useRef(data);
   const initialCloudLoadRef = useRef(false);
   const lastWrittenDataRef = useRef(null);
+  const cloudRevisionRef = useRef(null);
+  const saveQueueRef = useRef(Promise.resolve());
+
+  const updateSyncConflict = useCallback((conflict) => {
+    syncConflictRef.current = conflict;
+    setSyncConflict(conflict);
+  }, []);
 
   const updateLocalData = useCallback((updater) => {
     setData((prev) => {
@@ -199,8 +218,9 @@ export default function App({ user, onSignOut }) {
   const [pinInput, setPinInput] = useState("");
   const [biometricError, setBiometricError] = useState("");
   const [biometricBusy, setBiometricBusy] = useState(false);
+  const biometricPromptedRef = useRef(false);
 
-  const handleBiometricUnlock = async () => {
+  const handleBiometricUnlock = useCallback(async () => {
     setBiometricError("");
     setBiometricBusy(true);
     try {
@@ -217,7 +237,25 @@ export default function App({ user, onSignOut }) {
     } finally {
       setBiometricBusy(false);
     }
-  };
+  }, [data.settings.biometricCredentialId]);
+
+  useEffect(() => {
+    if (
+      unlocked ||
+      !data.settings?.pinCode ||
+      !data.settings?.biometricEnabled ||
+      !data.settings?.biometricCredentialId ||
+      biometricPromptedRef.current
+    ) return;
+    biometricPromptedRef.current = true;
+    void handleBiometricUnlock();
+  }, [
+    data.settings?.biometricCredentialId,
+    data.settings?.biometricEnabled,
+    data.settings?.pinCode,
+    handleBiometricUnlock,
+    unlocked,
+  ]);
 
   const navigateToTab = useCallback((tab) => {
     if (!APP_TABS.has(tab) || tab === activeTab) return;
@@ -281,24 +319,57 @@ export default function App({ user, onSignOut }) {
     [data, selectedMonth],
   );
 
-  const saveSnapshot = useCallback(async (snapshot, force = false) => {
-    const canonicalSnapshot = normalizeAppData(snapshot, user);
-    const serialized = JSON.stringify(canonicalSnapshot);
-    if (!force && serialized === lastWrittenDataRef.current) return true;
+  const saveSnapshot = useCallback((snapshot, force = false, resolveConflict = false) => {
+    const save = async () => {
+      if (syncConflictRef.current && !resolveConflict) return false;
+      const canonicalSnapshot = normalizeAppData(snapshot, user);
+      const serialized = JSON.stringify(canonicalSnapshot);
+      if (!force && serialized === lastWrittenDataRef.current) return true;
 
-    setSyncStatus("syncing");
-    setSyncError("");
-    try {
-      await saveUserData(user.uid, canonicalSnapshot);
-      lastWrittenDataRef.current = serialized;
-      setSyncStatus("synced");
-      return true;
-    } catch (error) {
-      setSyncStatus("error");
-      setSyncError(getSyncErrorMessage(error));
-      return false;
-    }
-  }, [user]);
+      setSyncStatus("syncing");
+      setSyncError("");
+      try {
+        const expectedRevision = cloudRevisionRef.current;
+        const nextRevision = await saveUserData(
+          user.uid,
+          canonicalSnapshot,
+          expectedRevision,
+        );
+        if (
+          cloudRevisionRef.current === expectedRevision ||
+          cloudRevisionRef.current === nextRevision
+        ) {
+          cloudRevisionRef.current = nextRevision;
+          lastWrittenDataRef.current = serialized;
+          updateSyncConflict(null);
+          setSyncStatus("synced");
+        }
+        return true;
+      } catch (error) {
+        if (error?.code === "sync-conflict") {
+          cloudRevisionRef.current = error.remoteRevision || null;
+          updateSyncConflict({
+            data: error.remoteData
+              ? normalizeAppData(error.remoteData, user)
+              : null,
+          });
+          setSyncStatus("conflict");
+          setSyncError(error.message);
+          return false;
+        }
+        setSyncStatus("error");
+        setSyncError(getSyncErrorMessage(error));
+        return false;
+      }
+    };
+
+    const queuedSave = saveQueueRef.current.then(save, save);
+    saveQueueRef.current = queuedSave.then(
+      () => undefined,
+      () => undefined,
+    );
+    return queuedSave;
+  }, [updateSyncConflict, user]);
 
   useEffect(() => {
     initialCloudLoadRef.current = false;
@@ -306,6 +377,7 @@ export default function App({ user, onSignOut }) {
       user.uid,
       (remoteValue) => {
         const remoteData = remoteValue ? normalizeAppData(remoteValue, user) : null;
+        const remoteRevision = remoteValue?.syncRevision || null;
         const remoteEmailChanged =
           remoteValue &&
           (remoteValue.profile?.email !== (user.email || "") ||
@@ -314,36 +386,49 @@ export default function App({ user, onSignOut }) {
           remoteValue &&
           (hasLegacyFinancialPresets(remoteValue) ||
             !remoteValue.emergencyReserve ||
+            JSON.stringify(remoteData.transactions) !==
+              JSON.stringify(remoteValue.transactions) ||
             remoteEmailChanged);
         const localData = dataRef.current;
 
         if (!initialCloudLoadRef.current) {
           initialCloudLoadRef.current = true;
           if (remoteData) {
+            cloudRevisionRef.current = remoteRevision;
+            if (remoteData.settings?.pinCode && !localData.settings?.pinCode) {
+              setUnlocked(false);
+            }
             setDataReady(true);
             const claimedBy = localStorage.getItem(LEGACY_OWNER_UID_KEY);
             const hasLegacyData = Boolean(localStorage.getItem(STORAGE_KEY));
             setLegacyImportStatus(
               getLegacyImportStatus(user.uid, hasLegacyData, claimedBy),
             );
-            if (Number(remoteData.lastUpdated) >= Number(localData.lastUpdated)) {
-              const serialized = JSON.stringify(remoteData);
-              lastWrittenDataRef.current = serialized;
-              if (serialized !== JSON.stringify(localData)) {
-                dataRef.current = remoteData;
-                setData(remoteData);
-              }
-              setSyncStatus("synced");
-              if (remoteEmailChanged || remoteNeedsCanonicalSave) {
-                void saveSnapshot(remoteData, true);
-              }
-            } else {
-              lastWrittenDataRef.current = null;
-              void saveSnapshot(localData);
+            const localSerialized = JSON.stringify(localData);
+            const remoteSerialized = JSON.stringify(remoteData);
+            if (
+              hasUnresolvedDataConflict(localData, remoteData, null)
+            ) {
+              updateSyncConflict({ data: remoteData });
+              setSyncStatus("conflict");
+              setSyncError(
+                "This device and the cloud both have changes. Choose which copy to keep.",
+              );
+              return;
+            }
+            lastWrittenDataRef.current = remoteSerialized;
+            if (remoteSerialized !== localSerialized) {
+              dataRef.current = remoteData;
+              setData(remoteData);
+            }
+            setSyncStatus("synced");
+            if (remoteEmailChanged || remoteNeedsCanonicalSave) {
+              void saveSnapshot(remoteData, true);
             }
             return;
           }
 
+          cloudRevisionRef.current = null;
           if (Number(localData.lastUpdated) > 0) {
             setDataReady(true);
             setLegacyImportStatus("hidden");
@@ -366,13 +451,49 @@ export default function App({ user, onSignOut }) {
           return;
         }
 
+        if (!remoteData) {
+          updateSyncConflict({ data: null });
+          setSyncStatus("conflict");
+          setSyncError(
+            "The cloud copy is no longer available. Keep this device's data to restore it.",
+          );
+          return;
+        }
+
+        const localSerialized = JSON.stringify(dataRef.current);
+        const remoteSerialized = JSON.stringify(remoteData);
+        if (remoteSerialized === lastWrittenDataRef.current) {
+          cloudRevisionRef.current = remoteRevision;
+          if (remoteEmailChanged || remoteNeedsCanonicalSave) {
+            void saveSnapshot(remoteData, true);
+          }
+          return;
+        }
         if (
-          remoteData &&
-          (Number(remoteData.lastUpdated) > Number(dataRef.current.lastUpdated) ||
-            remoteNeedsCanonicalSave)
+          hasUnresolvedDataConflict(
+            dataRef.current,
+            remoteData,
+            lastWrittenDataRef.current,
+          )
         ) {
-          const serialized = JSON.stringify(remoteData);
-          lastWrittenDataRef.current = serialized;
+          cloudRevisionRef.current = remoteRevision;
+          updateSyncConflict({ data: remoteData });
+          setSyncStatus("conflict");
+          setSyncError(
+            "This device and the cloud both have changes. Choose which copy to keep.",
+          );
+          return;
+        }
+
+        cloudRevisionRef.current = remoteRevision;
+        if (remoteSerialized !== localSerialized || remoteNeedsCanonicalSave) {
+          if (
+            remoteData.settings?.pinCode &&
+            !dataRef.current.settings?.pinCode
+          ) {
+            setUnlocked(false);
+          }
+          lastWrittenDataRef.current = remoteSerialized;
           dataRef.current = remoteData;
           setData(remoteData);
           setSyncStatus("synced");
@@ -395,11 +516,12 @@ export default function App({ user, onSignOut }) {
     );
 
     return unsubscribe;
-  }, [user, storageKey, saveSnapshot]);
+  }, [user, storageKey, saveSnapshot, updateSyncConflict]);
 
   useEffect(() => {
     if (
       !initialCloudLoadRef.current ||
+      syncStatus === "conflict" ||
       legacyImportStatus === "available" ||
       legacyImportStatus === "checking"
     ) return;
@@ -409,7 +531,7 @@ export default function App({ user, onSignOut }) {
       void saveSnapshot(data);
     }, 900);
     return () => window.clearTimeout(timer);
-  }, [data, legacyImportStatus, saveSnapshot]);
+  }, [data, legacyImportStatus, saveSnapshot, syncStatus]);
 
   const dispatchAlert = useCallback(async (message, badge = "PRIVATE LEDGER DISPATCH") => {
     const contact = data.profile?.email || "No profile email";
@@ -477,30 +599,46 @@ export default function App({ user, onSignOut }) {
       !initialCloudLoadRef.current ||
       !dataReady ||
       syncStatus === "syncing" ||
-      syncStatus === "error"
+      syncStatus === "error" ||
+      syncStatus === "conflict"
     ) return;
     const todayISO = getTodayISO();
     const dueRules = (data.autopayRules || []).filter(
-      (r) => Number(r.amount) > 0 && r.deductDate && r.deductDate <= todayISO,
+      (r) =>
+        Number.isFinite(Number(r.amount)) &&
+        Number(r.amount) > 0 &&
+        r.deductDate &&
+        r.deductDate <= todayISO,
     );
 
     if (dueRules.length === 0) return;
 
     dueRules.forEach((rule) => {
       const isSip = rule.category === "SIP";
+      if (
+        isSip &&
+        !data.investments.some(
+          (investment) =>
+            investment.id === rule.linkedInvestmentId &&
+            !investment.isArchived,
+        )
+      ) {
+        return;
+      }
       const nextDateISO = getNextRecurrenceDateISO(
         rule.deductDate,
         rule.frequency,
         rule.intervalDays,
+        rule.deductDay,
       );
-      const fallbackAccountId = data.accounts.find(
-        (account) => account.type !== "credit",
-      )?.id;
       const validAccId = data.accounts.some(
-        (account) => account.id === rule.accountId && account.type !== "credit",
+        (account) =>
+          account.id === rule.accountId &&
+          account.type !== "credit" &&
+          !account.isArchived,
       )
         ? rule.accountId
-        : fallbackAccountId;
+        : "";
       if (!validAccId) return;
 
       const autoTx = {
@@ -516,36 +654,40 @@ export default function App({ user, onSignOut }) {
         accountId: validAccId,
         categoryId: isSip ? "investment" : "cat_bills",
         subcategory: rule.category,
-        paymentMethod: "Auto-Debit",
-        description: `Auto-Debit: ${rule.title}`,
+        ...(isSip ? { linkedInvestmentId: rule.linkedInvestmentId } : {}),
+        paymentMethod: "Scheduled ledger",
+        description: `Scheduled ledger entry: ${rule.title}`,
         createdAt: Date.now(),
       };
 
-      updateLocalData((prev) => ({
-        ...prev,
-        transactions: [autoTx, ...prev.transactions],
-        autopayRules: prev.autopayRules.map((r) =>
-          r.id === rule.id ? { ...r, deductDate: nextDateISO } : r,
+      updateLocalData((prev) =>
+        applyLinkedContributionChange(
+          {
+            ...prev,
+            transactions: [autoTx, ...prev.transactions],
+            autopayRules: prev.autopayRules.map((r) =>
+              r.id === rule.id ? { ...r, deductDate: nextDateISO } : r,
+            ),
+          },
+          null,
+          autoTx,
         ),
-        investments: prev.investments.map((inv) =>
-          inv.id === rule.linkedInvestmentId
-            ? {
-                ...inv,
-                investedAmount:
-                  Number(inv.investedAmount || 0) + Number(rule.amount),
-                currentValue:
-                  Number(inv.currentValue ?? inv.investedAmount ?? 0) + Number(rule.amount),
-              }
-            : inv,
-        ),
-      }));
+      );
 
       dispatchAlert(
-        `Auto-Deduction Completed: ${formatINR(rule.amount)} deducted for ${rule.title} (${rule.frequency}). Next deduction scheduled for ${formatDateDisplay(nextDateISO)}.`,
-        "AUTOMATIC STANDING INSTRUCTION",
+        `A scheduled ledger entry for ${formatINR(rule.amount)} was recorded for ${rule.title} (${rule.frequency}). No money was moved by the app. Next reminder date: ${formatDateDisplay(nextDateISO)}.`,
+        "AUTOPAY LEDGER REMINDER",
       );
     });
-  }, [data.autopayRules, data.accounts, dataReady, syncStatus, dispatchAlert, updateLocalData]);
+  }, [
+    data.autopayRules,
+    data.accounts,
+    data.investments,
+    dataReady,
+    syncStatus,
+    dispatchAlert,
+    updateLocalData,
+  ]);
 
   const handleSaveTransaction = (txObj) => {
     const timestamp = Date.now();
@@ -564,7 +706,7 @@ export default function App({ user, onSignOut }) {
         (previousTransaction?.isEmergencyReserveContribution
           ? Number(previousTransaction.amount) || 0
           : 0);
-      return {
+      return applyLinkedContributionChange({
         ...prev,
         transactions: updated,
         ...(reserveDelta
@@ -578,7 +720,7 @@ export default function App({ user, onSignOut }) {
               },
             }
           : {}),
-      };
+      }, previousTransaction, transaction);
     });
     showConfirmation(
       txObj.id
@@ -592,12 +734,23 @@ export default function App({ user, onSignOut }) {
       (a) => a.id === transaction.accountId,
     );
     if (targetAcc?.type === "credit" && transaction.type === "expense") {
-      const newUsed = targetAcc.currentBalance + transaction.amount;
+      const newUsed = getCreditCardBalanceAfterTransactionChange(
+        targetAcc.currentBalance,
+        data.transactions.find((t) => t.id === transaction.id),
+        transaction,
+        targetAcc.id,
+      );
+      const oldUsed = getCreditCardBalanceAfterTransactionChange(
+        targetAcc.currentBalance,
+        data.transactions.find((t) => t.id === transaction.id),
+        null,
+        targetAcc.id,
+      );
       const threshold =
         ((Number(targetAcc.creditLimit) || 0) *
           (Number(targetAcc.alertThresholdPct) || 0)) /
         100;
-      if (threshold > 0 && newUsed >= threshold) {
+      if (threshold > 0 && oldUsed < threshold && newUsed >= threshold) {
         dispatchAlert(
           `${targetAcc.name} outstanding balance has reached ${formatINR(newUsed)}, crossing your ${targetAcc.alertThresholdPct}% utilization threshold of ${formatINR(threshold)}.`,
           "CREDIT UTILIZATION GUARD",
@@ -611,9 +764,22 @@ export default function App({ user, onSignOut }) {
       transaction.type === "expense" &&
       transaction.date?.startsWith(selectedMonth)
     ) {
-      const newMonthlyExpense =
-        finState.monthlyExpense + Number(transaction.amount || 0);
-      if (newMonthlyExpense > spendLimit) {
+      const previousTransaction = data.transactions.find(
+        (candidate) => candidate.id === transaction.id,
+      );
+      const previousMonthlyExpense = getMonthlyExpenseAfterTransactionChange(
+        finState.monthlyExpense,
+        previousTransaction,
+        null,
+        selectedMonth,
+      );
+      const newMonthlyExpense = getMonthlyExpenseAfterTransactionChange(
+        finState.monthlyExpense,
+        previousTransaction,
+        transaction,
+        selectedMonth,
+      );
+      if (previousMonthlyExpense <= spendLimit && newMonthlyExpense > spendLimit) {
         dispatchAlert(
           `Over-Budget Alert: Your monthly expenses (${formatINR(newMonthlyExpense)}) have crossed your configured monthly limit of ${formatINR(spendLimit)}.`,
           "BUDGET LIMIT EXCEEDED",
@@ -628,7 +794,7 @@ export default function App({ user, onSignOut }) {
     const target = data.transactions.find((t) => t.id === id);
     if (!target) return;
     setLastDeletedTx(target);
-    updateLocalData((prev) => ({
+    updateLocalData((prev) => applyLinkedContributionChange({
       ...prev,
       transactions: prev.transactions.filter((t) => t.id !== id),
       ...(target.isEmergencyReserveContribution
@@ -642,7 +808,7 @@ export default function App({ user, onSignOut }) {
             },
           }
         : {}),
-    }));
+    }, target, null));
 
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
     undoTimerRef.current = setTimeout(() => {
@@ -653,7 +819,7 @@ export default function App({ user, onSignOut }) {
   const handleUndoDelete = () => {
     if (!lastDeletedTx) return;
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
-    updateLocalData((prev) => ({
+    updateLocalData((prev) => applyLinkedContributionChange({
       ...prev,
       transactions: [lastDeletedTx, ...prev.transactions],
       ...(lastDeletedTx.isEmergencyReserveContribution
@@ -666,7 +832,7 @@ export default function App({ user, onSignOut }) {
             },
           }
         : {}),
-    }));
+    }, null, lastDeletedTx));
     setLastDeletedTx(null);
   };
 
@@ -712,7 +878,7 @@ export default function App({ user, onSignOut }) {
     }));
 
     dispatchAlert(
-      `Credit Card Bill Settled: ${formatINR(dueAmount, false, true)} has been deducted from ${sourceAccount.name}. ${ccAccount.name} due is now ₹0.`,
+      `A credit-card payment of ${formatINR(dueAmount, false, true)} was recorded from ${sourceAccount.name}. The app did not initiate a bank payment; confirm the actual payment with your provider.`,
       "CREDIT CARD SETTLEMENT",
     );
   };
@@ -731,17 +897,6 @@ export default function App({ user, onSignOut }) {
               ),
             }
           : a,
-      ),
-    }));
-  };
-
-  const handleAlterLiquidMf = (newActual, currentCalculated) => {
-    const diff = Number((newActual - currentCalculated).toFixed(2));
-    if (diff === 0) return;
-    updateLocalData((prev) => ({
-      ...prev,
-      liquidMfOpeningBalance: Number(
-        ((Number(prev.liquidMfOpeningBalance) || 0) + diff).toFixed(2),
       ),
     }));
   };
@@ -850,29 +1005,107 @@ export default function App({ user, onSignOut }) {
     });
   };
 
+  const getAccountArchiveBlockReason = (accountId) => {
+    const account = data.accounts.find((item) => item.id === accountId);
+    const currentAccount = finState.computedAccounts.find((item) => item.id === accountId);
+    if (!account || !currentAccount) return "Account is not active.";
+    if (
+      account.type !== "credit" &&
+      finState.computedAccounts.filter((item) => item.isLiquid).length <= 1
+    ) {
+      return "Keep at least one active cash or bank account.";
+    }
+    if (Math.abs(Number(currentAccount.currentBalance) || 0) >= 0.01) {
+      return "Transfer or settle this account to a zero balance first.";
+    }
+    if (data.settings.primaryAccountId === accountId) {
+      return "Choose another primary account first.";
+    }
+    if (data.emergencyReserve?.sourceAccountId === accountId) {
+      return "Change the emergency reserve source first.";
+    }
+    if ((data.autopayRules || []).some((rule) => rule.accountId === accountId)) {
+      return "Update or remove autopay rules using this account first.";
+    }
+    if ((data.accounts || []).some(
+      (item) =>
+        item.type === "credit" &&
+        !item.isArchived &&
+        item.paymentSourceAccountId === accountId,
+    )) {
+      return "Change the payment account for linked credit cards first.";
+    }
+    return "";
+  };
+
+  const handleArchiveAccount = (accountId) => {
+    const reason = getAccountArchiveBlockReason(accountId);
+    if (reason) {
+      alert(reason);
+      return false;
+    }
+    const account = data.accounts.find((item) => item.id === accountId);
+    if (!window.confirm(
+      `Archive ${account.name}? Its ledger history will remain, but it will no longer affect current balances.`,
+    )) {
+      return false;
+    }
+    updateLocalData((prev) => ({
+      ...prev,
+      accounts: prev.accounts.map((item) =>
+        item.id === accountId ? { ...item, isArchived: true } : item,
+      ),
+    }));
+    showConfirmation("Account archived; its ledger history was kept.");
+    return true;
+  };
+
+  const handleRestoreAccount = (accountId) => {
+    updateLocalData((prev) => ({
+      ...prev,
+      accounts: prev.accounts.map((item) =>
+        item.id === accountId ? { ...item, isArchived: false } : item,
+      ),
+    }));
+    showConfirmation("Account restored to current balances.");
+  };
+
   const handleExecuteAutopay = (rule) => {
     if (!rule.amount || rule.amount <= 0) {
       alert("Click the pencil icon to set an amount greater than ₹0 first.");
       return;
     }
     const isSip = rule.category === "SIP";
+    if (
+      isSip &&
+      !data.investments.some(
+        (investment) =>
+          investment.id === rule.linkedInvestmentId &&
+          !investment.isArchived,
+      )
+    ) {
+      alert("This SIP needs an active linked holding in Wealth before it can be recorded.");
+      return;
+    }
     const nextDateISO = getNextRecurrenceDateISO(
-      rule.deductDate || getTodayISO(),
+      getTodayISO(),
       rule.frequency,
       rule.intervalDays,
+      rule.deductDay,
     );
 
-    // Issue 7: Validate and resolve the account to deduct from
-    const fallbackAccountId = data.accounts.find(
-      (account) => account.type !== "credit",
-    )?.id;
     const validAccId = data.accounts.some(
-      (account) => account.id === rule.accountId && account.type !== "credit",
+      (account) =>
+        account.id === rule.accountId &&
+        account.type !== "credit" &&
+        !account.isArchived,
     )
       ? rule.accountId
-      : fallbackAccountId;
+      : "";
     if (!validAccId) {
-      alert("No valid bank account found to deduct from. Please add a bank account first.");
+      alert(
+        "This rule's funding account is unavailable. Edit the rule and choose an active account before recording it.",
+      );
       return;
     }
 
@@ -885,32 +1118,29 @@ export default function App({ user, onSignOut }) {
       accountId: validAccId,
       categoryId: isSip ? "investment" : "cat_bills",
       subcategory: rule.category,
-      paymentMethod: "Auto-Debit",
-      description: rule.title,
+      ...(isSip ? { linkedInvestmentId: rule.linkedInvestmentId } : {}),
+      paymentMethod: "Manual ledger entry",
+      description: `Scheduled ledger entry: ${rule.title}`,
       createdAt: Date.now(),
     };
 
-    updateLocalData((prev) => ({
-      ...prev,
-      transactions: [newTx, ...prev.transactions],
-      autopayRules: prev.autopayRules.map((r) =>
-        r.id === rule.id ? { ...r, deductDate: nextDateISO } : r,
+    updateLocalData((prev) =>
+      applyLinkedContributionChange(
+        {
+          ...prev,
+          transactions: [newTx, ...prev.transactions],
+          autopayRules: prev.autopayRules.map((r) =>
+            r.id === rule.id ? { ...r, deductDate: nextDateISO } : r,
+          ),
+        },
+        null,
+        newTx,
       ),
-      investments: prev.investments.map((inv) =>
-        inv.id === rule.linkedInvestmentId
-          ? {
-              ...inv,
-              investedAmount: Number(inv.investedAmount || 0) + Number(rule.amount),
-              currentValue: Number(inv.currentValue ?? inv.investedAmount ?? 0) + Number(rule.amount),
-            }
-          : inv,
-      ),
-    }));
+    );
 
-    const deductedFromName = data.accounts.find(a => a.id === validAccId)?.name || "Account";
     dispatchAlert(
-      `Standing Instruction Executed: ${formatINR(rule.amount)} deducted from ${deductedFromName} for ${rule.title} (${rule.frequency}). Next scheduled deduction: ${formatDateDisplay(nextDateISO)}.`,
-      "AUTOPAY EXECUTION",
+      `A scheduled ledger entry for ${formatINR(rule.amount)} was recorded for ${rule.title} (${rule.frequency}). No money was moved by the app. Next reminder date: ${formatDateDisplay(nextDateISO)}.`,
+      "AUTOPAY LEDGER REMINDER",
     );
   };
 
@@ -966,6 +1196,21 @@ export default function App({ user, onSignOut }) {
 
   const handleManualSync = () => {
     void saveSnapshot(dataRef.current, true);
+  };
+
+  const handleUseCloudCopy = () => {
+    const cloudData = syncConflict?.data;
+    if (!cloudData) return;
+    dataRef.current = cloudData;
+    setData(cloudData);
+    lastWrittenDataRef.current = JSON.stringify(cloudData);
+    updateSyncConflict(null);
+    setSyncError("");
+    setSyncStatus("synced");
+  };
+
+  const handleKeepDeviceCopy = () => {
+    void saveSnapshot(dataRef.current, true, true);
   };
 
   useEffect(() => {
@@ -1176,6 +1421,7 @@ export default function App({ user, onSignOut }) {
           alertCount={totalActiveAlerts}
           syncStatus={syncStatus}
           syncError={syncError}
+          showQuickEntry={!["overview", "transactions"].includes(activeTab)}
           onManualCloudSync={handleManualSync}
           onSignOut={handleSignOut}
           onOpenQuickAdd={openQuickAdd}
@@ -1183,7 +1429,40 @@ export default function App({ user, onSignOut }) {
         />
 
         <main className="max-w-6xl w-full mx-auto px-4 sm:px-8 pt-8">
-          {syncStatus === "error" && (
+          {syncConflict && (
+            <div
+              role="alert"
+              className="mb-5 space-y-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm"
+            >
+              <p>{syncError || "This device and the cloud both have changes."}</p>
+              <p className="text-xs hm-text-muted">
+                Both copies are available here. Choosing one will replace the
+                other copy before syncing resumes.
+              </p>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                {syncConflict.data && (
+                  <button
+                    type="button"
+                    onClick={handleUseCloudCopy}
+                    className="min-h-11 rounded-lg border hm-border px-3 py-2 text-xs font-bold cursor-pointer"
+                  >
+                    Replace with cloud copy
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleKeepDeviceCopy}
+                  className="min-h-11 rounded-lg hm-btn-primary px-3 py-2 text-xs font-bold cursor-pointer"
+                >
+                  Replace cloud with this device
+                </button>
+              </div>
+              <p className="text-[11px] hm-text-muted">
+                Keeping this device’s copy replaces the current cloud version.
+              </p>
+            </div>
+          )}
+          {syncStatus === "error" && !syncConflict && (
             <div
               role="alert"
               className="mb-5 flex flex-col gap-3 rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm sm:flex-row sm:items-center sm:justify-between"
@@ -1198,7 +1477,7 @@ export default function App({ user, onSignOut }) {
               </button>
             </div>
           )}
-          {["overview", "transactions"].includes(activeTab) && (
+          {activeTab === "overview" && (
             <OverviewView
               finState={finState}
               data={data}
@@ -1277,6 +1556,7 @@ export default function App({ user, onSignOut }) {
 
           {activeTab === "accounts" && (
             <AccountsView
+              data={data}
               finState={finState}
               hideBalances={data.settings.hideBalances}
               primaryAccountId={data.settings.primaryAccountId}
@@ -1303,22 +1583,9 @@ export default function App({ user, onSignOut }) {
                   accounts: [...prev.accounts, acc],
                 }))
               }
-              onDeleteAccount={(id) =>
-                updateLocalData((prev) => {
-                  const accounts = prev.accounts.filter((account) => account.id !== id);
-                  const primaryAccountId =
-                    prev.settings.primaryAccountId === id
-                      ? accounts.find((account) => account.type !== "credit")?.id ||
-                        accounts[0]?.id ||
-                        ""
-                      : prev.settings.primaryAccountId;
-                  return {
-                    ...prev,
-                    accounts,
-                    settings: { ...prev.settings, primaryAccountId },
-                  };
-                })
-              }
+              onArchiveAccount={handleArchiveAccount}
+              onRestoreAccount={handleRestoreAccount}
+              getAccountArchiveBlockReason={getAccountArchiveBlockReason}
             />
           )}
 
@@ -1373,24 +1640,42 @@ export default function App({ user, onSignOut }) {
                   categoryId: "cat_other",
                   subcategory: "Goal Contribution",
                   description: `Goal: ${targetGoal?.name || "Reserve"}`,
+                  goalId: id,
                   createdAt: Date.now(),
                 };
+                updateLocalData((prev) =>
+                  applyLinkedContributionChange(
+                    {
+                      ...prev,
+                      transactions: [newTx, ...prev.transactions],
+                    },
+                    null,
+                    newTx,
+                  ),
+                );
+              }}
+              onArchiveGoal={(id) => {
+                const goal = data.goals.find((item) => item.id === id);
+                if (!goal || !window.confirm(
+                  `Archive ${goal.name}? Contributions stay in the ledger, and the saved goal amount is excluded from net worth until restored.`,
+                )) return;
                 updateLocalData((prev) => ({
                   ...prev,
-                  transactions: [newTx, ...prev.transactions],
-                  goals: prev.goals.map((g) =>
-                    g.id === id
-                      ? { ...g, savedAmount: g.savedAmount + amt }
-                      : g,
+                  goals: prev.goals.map((item) =>
+                    item.id === id ? { ...item, isArchived: true } : item,
                   ),
                 }));
+                showConfirmation("Goal archived; its ledger history was kept.");
               }}
-              onDeleteGoal={(id) =>
+              onRestoreGoal={(id) => {
                 updateLocalData((prev) => ({
                   ...prev,
-                  goals: prev.goals.filter((g) => g.id !== id),
-                }))
-              }
+                  goals: prev.goals.map((item) =>
+                    item.id === id ? { ...item, isArchived: false } : item,
+                  ),
+                }));
+                showConfirmation("Goal restored to net worth.");
+              }}
             />
           )}
 
@@ -1400,7 +1685,6 @@ export default function App({ user, onSignOut }) {
               data={data}
               hideBalances={data.settings.hideBalances}
               onAlterBalance={handleAlterBalance}
-              onAlterLiquidMf={handleAlterLiquidMf}
               onUpdateEmergencyReserve={handleUpdateEmergencyReserve}
               onWithdrawEmergencyReserve={handleWithdrawEmergencyReserve}
               onAddInvestment={(inv) =>
@@ -1417,12 +1701,36 @@ export default function App({ user, onSignOut }) {
                   ),
                 }))
               }
-              onDeleteInvestment={(id) =>
+              onArchiveInvestment={(id) => {
+                const investment = data.investments.find((item) => item.id === id);
+                if (!investment) return;
+                const linkedRule = (data.autopayRules || []).find(
+                  (rule) => rule.linkedInvestmentId === id,
+                );
+                if (linkedRule) {
+                  alert(`Update or remove the linked autopay rule “${linkedRule.title}” before archiving this holding.`);
+                  return;
+                }
+                if (!window.confirm(
+                  `Archive ${investment.name}? Its history will remain, but its value will be excluded from Wealth totals until restored.`,
+                )) return;
                 updateLocalData((prev) => ({
                   ...prev,
-                  investments: prev.investments.filter((i) => i.id !== id),
-                }))
-              }
+                  investments: prev.investments.map((item) =>
+                    item.id === id ? { ...item, isArchived: true } : item,
+                  ),
+                }));
+                showConfirmation("Holding archived; its ledger history was kept.");
+              }}
+              onRestoreInvestment={(id) => {
+                updateLocalData((prev) => ({
+                  ...prev,
+                  investments: prev.investments.map((item) =>
+                    item.id === id ? { ...item, isArchived: false } : item,
+                  ),
+                }));
+                showConfirmation("Holding restored to Wealth totals.");
+              }}
             />
           )}
 
@@ -1432,13 +1740,34 @@ export default function App({ user, onSignOut }) {
               finState={finState}
               hideBalances={data.settings.hideBalances}
               onAddAutopay={(r) => {
+                if (
+                  !data.accounts.some(
+                    (account) => account.id === r.accountId &&
+                      account.type !== "credit" &&
+                      !account.isArchived,
+                  ) ||
+                  !Number.isFinite(Number(r.amount)) ||
+                  Number(r.amount) <= 0 ||
+                  (r.category === "SIP" &&
+                    r.linkedInvestmentId !== "__create__" &&
+                    !data.investments.some(
+                      (investment) =>
+                        investment.id === r.linkedInvestmentId &&
+                        !investment.isArchived,
+                    ))
+                ) {
+                  alert("Choose an active account, a valid amount, and an active linked holding for SIP rules.");
+                  return;
+                }
                 updateLocalData((prev) => {
                   const rule = { ...r };
                   const investments = [...(prev.investments || [])];
                   if (rule.category === "SIP") {
                     if (rule.linkedInvestmentId === "__create__") {
                       const investmentId = `inv_${Date.now()}`;
-                      const name = rule.title.replace(/^SIP:\s*/i, "");
+                      const name =
+                        rule.title.replace(/^SIP:\s*/i, "").trim() ||
+                        rule.title.trim();
                       investments.push({
                         id: investmentId,
                         name,
@@ -1471,12 +1800,32 @@ export default function App({ user, onSignOut }) {
                 });
               }}
               onUpdateAutopay={(id, chg) =>
-                updateLocalData((prev) => ({
-                  ...prev,
-                  autopayRules: prev.autopayRules.map((r) =>
-                    r.id === id ? { ...r, ...chg } : r,
-                  ),
-                }))
+                updateLocalData((prev) => {
+                  const existingRule = prev.autopayRules.find((rule) => rule.id === id);
+                  if (!existingRule) return prev;
+                  const updatedRule = { ...existingRule, ...chg };
+                  if (updatedRule.category !== "SIP") {
+                    delete updatedRule.linkedInvestmentId;
+                  }
+                  const investments = prev.investments.map((investment) =>
+                    updatedRule.category === "SIP" &&
+                    investment.id === updatedRule.linkedInvestmentId
+                      ? {
+                          ...investment,
+                          sipAmount: Number(updatedRule.amount) || 0,
+                          sipDay: Number(updatedRule.deductDay) || 1,
+                          investmentMode: "SIP (Monthly)",
+                        }
+                      : investment,
+                  );
+                  return {
+                    ...prev,
+                    autopayRules: prev.autopayRules.map((rule) =>
+                      rule.id === id ? updatedRule : rule,
+                    ),
+                    investments,
+                  };
+                })
               }
               onDeleteAutopay={(id) =>
                 updateLocalData((prev) => ({
@@ -1563,7 +1912,7 @@ export default function App({ user, onSignOut }) {
         categories={data.categories}
         editingTx={editingTx}
       />
-      {activeTab === "overview" && (
+      {["overview", "transactions"].includes(activeTab) && (
         <button
           type="button"
           onClick={openQuickAdd}

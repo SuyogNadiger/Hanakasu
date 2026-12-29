@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import {
-  Pin, Pencil, Plus, Trash2, Check, CheckCircle2,
+  Archive, Pin, Pencil, Plus, RotateCcw, Check, CheckCircle2,
   AlertTriangle, X, Settings
 } from 'lucide-react';
 import { ACCOUNT_TYPES } from '../data/defaults';
@@ -12,11 +12,11 @@ import CalendarDatePicker from '../components/CalendarDatePicker';
 function AccountActionsMenu({
   account,
   isPrimary,
-  canDelete,
+  archiveDisabledReason,
   onTogglePin,
   onSetPrimary,
   onEdit,
-  onDelete,
+  onArchive,
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const menuRef = React.useRef(null);
@@ -77,7 +77,7 @@ function AccountActionsMenu({
         aria-label={`${account.name} settings`}
         aria-expanded={isOpen}
         onClick={() => setIsOpen((open) => !open)}
-        className="rounded-lg border hm-elevated hm-border p-2 hm-text-muted hover:opacity-100 cursor-pointer"
+        className="min-h-11 min-w-11 rounded-lg border hm-elevated hm-border p-2 hm-text-muted hover:opacity-100 cursor-pointer"
       >
         <Settings size={14} />
       </button>
@@ -107,22 +107,27 @@ function AccountActionsMenu({
           <button
             type="button"
             role="menuitem"
-            disabled={isPrimary}
+            disabled={isPrimary || account.type === 'credit'}
             onClick={() => runAction(onSetPrimary)}
             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold hover:opacity-80 disabled:opacity-50 cursor-pointer disabled:cursor-default"
           >
-            <CheckCircle2 size={13} /> {isPrimary ? 'Primary account' : 'Set as primary'}
+            <CheckCircle2 size={13} />
+            {isPrimary
+              ? 'Primary account'
+              : account.type === 'credit'
+                ? 'Primary must be cash or bank'
+                : 'Set as primary'}
           </button>
-          {canDelete && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => runAction(onDelete)}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-rose-500 hover:bg-rose-500/10 cursor-pointer"
-            >
-              <Trash2 size={13} /> Delete account
-            </button>
-          )}
+          <button
+            type="button"
+            role="menuitem"
+            disabled={Boolean(archiveDisabledReason)}
+            title={archiveDisabledReason || 'Archive account and keep its ledger history'}
+            onClick={() => runAction(onArchive)}
+            className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-rose-500 hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Archive size={13} /> Archive account
+          </button>
         </div>
       )}
     </div>
@@ -130,6 +135,7 @@ function AccountActionsMenu({
 }
 
 export default function AccountsView({
+  data,
   finState,
   hideBalances,
   primaryAccountId,
@@ -139,7 +145,9 @@ export default function AccountsView({
   onTogglePinHome,
   onUpdateAccountMeta,
   onAddAccount,
-  onDeleteAccount
+  onArchiveAccount,
+  onRestoreAccount,
+  getAccountArchiveBlockReason
 }) {
   const [editingAccount, setEditingAccount] = useState(null);
   const [accountDraft, setAccountDraft] = useState({});
@@ -156,6 +164,7 @@ export default function AccountsView({
   const [paymentSourceAccountId, setPaymentSourceAccountId] = useState('');
   const bankAccounts = finState.computedAccounts.filter((account) => account.type === 'bank');
   const pinnedCount = finState.computedAccounts.filter(a => a.pinnedOnHome).length;
+  const archivedAccounts = (data.accounts || []).filter((account) => account.isArchived);
 
   const handleBillPaidClick = (cc) => {
     onPayCreditCard(cc);
@@ -247,7 +256,7 @@ export default function AccountsView({
   };
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-8 sm:space-y-10">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b hm-border pb-5">
         <div>
           <span className="text-[10px] font-bold uppercase tracking-widest hm-text-muted">
@@ -270,6 +279,9 @@ export default function AccountsView({
         <span className="text-[11px] font-bold uppercase tracking-widest hm-text-muted block">
           Credit Cards
         </span>
+        <p className="text-xs hm-text-muted">
+          Recording a payment updates this ledger only; it does not send money to your bank or card provider.
+        </p>
 
         {finState.ccAlerts.map(cc => {
           const isZeroDue = cc.used <= 0;
@@ -303,14 +315,17 @@ export default function AccountsView({
                   <AccountActionsMenu
                     account={cc}
                     isPrimary={primaryAccountId === cc.id}
+                    archiveDisabledReason={getAccountArchiveBlockReason(cc.id)}
                     onTogglePin={() => onTogglePinHome(cc.id)}
                     onSetPrimary={() => onSetPrimaryAccount(cc.id)}
                     onEdit={() => openAccountEditor(cc)}
+                    onArchive={() => onArchiveAccount(cc.id)}
                   />
                   <button
                     type="button"
                     onClick={() => handleBillPaidClick(cc)}
                     disabled={isZeroDue || !cc.paymentSourceAccountId}
+                    aria-label={`Record payment for ${cc.name}`}
                     className={`px-4 py-2 rounded-xl font-extrabold text-xs uppercase tracking-wider flex items-center gap-1.5 transition ${
                       isZeroDue
                         ? 'border hm-border hm-elevated opacity-40 cursor-not-allowed'
@@ -320,8 +335,8 @@ export default function AccountsView({
                     <CheckCircle2 size={14} />
                     <span>
                       {isZeroDue
-                        ? 'Bill Settled ✓ (Until Next Spend)'
-                        : `Bill Paid (${formatINR(cc.used, hideBalances)})`}
+                        ? 'No balance due'
+                        : `Record payment (${formatINR(cc.used, hideBalances)})`}
                     </span>
                   </button>
                 </div>
@@ -405,11 +420,11 @@ export default function AccountsView({
                     <AccountActionsMenu
                       account={acc}
                       isPrimary={primaryAccountId === acc.id}
-                      canDelete={finState.computedAccounts.length > 1}
+                      archiveDisabledReason={getAccountArchiveBlockReason(acc.id)}
                       onTogglePin={() => onTogglePinHome(acc.id)}
                       onSetPrimary={() => onSetPrimaryAccount(acc.id)}
                       onEdit={() => openAccountEditor(acc)}
-                      onDelete={() => onDeleteAccount(acc.id)}
+                      onArchive={() => onArchiveAccount(acc.id)}
                     />
                   </div>
                 </div>
@@ -417,6 +432,36 @@ export default function AccountsView({
             ))}
         </div>
       </section>
+
+      {archivedAccounts.length > 0 && (
+        <details className="rounded-2xl border hm-border hm-surface">
+          <summary className="min-h-11 cursor-pointer px-4 py-3 text-xs font-bold">
+            Archived accounts ({archivedAccounts.length}) · excluded from balances
+          </summary>
+          <div className="divide-y hm-border border-t hm-border px-4">
+            {archivedAccounts.map((account) => (
+              <div key={account.id} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-3">
+                  <BrandLogo brand={account.brand} name={account.name} size={28} />
+                  <div>
+                    <p className="text-sm font-bold">{account.name}</p>
+                    <p className="text-[11px] hm-text-muted">
+                      History is retained; restore to include it in current balances.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onRestoreAccount(account.id)}
+                  className="min-h-11 rounded-xl border hm-border px-3 py-2 text-xs font-bold cursor-pointer"
+                >
+                  <RotateCcw size={13} className="mr-1.5 inline" /> Restore
+                </button>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
 
       {editingAccount && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs">
