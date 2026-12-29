@@ -159,10 +159,10 @@ export default function Header({
             aria-expanded={mobileTrayOpen}
             aria-label={mobileTrayOpen ? 'Close header tools' : 'Open header tools'}
             onClick={() => setMobileTrayOpen(!mobileTrayOpen)}
-            className="sm:hidden min-h-11 min-w-11 rounded-xl border hm-elevated hm-border cursor-pointer relative"
+            className="sm:hidden inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border hm-elevated hm-border cursor-pointer relative"
             title="Header Tools"
           >
-            {mobileTrayOpen ? <X size={16} /> : <SlidersHorizontal size={16} />}
+            {mobileTrayOpen ? <X size={18} /> : <SlidersHorizontal size={18} />}
             {alertCount > 0 && !mobileTrayOpen && (
               <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-600" />
             )}

@@ -83,6 +83,20 @@ function getSyncErrorMessage(error, action = "sync") {
   return error?.message || `Unable to ${action} your cloud data.`;
 }
 
+function formatSyncTimestamp(value) {
+  const timestamp = Number(value);
+  return Number.isFinite(timestamp) && timestamp > 0
+    ? new Date(timestamp).toLocaleString()
+    : "No saved changes recorded";
+}
+
+function getSyncSnapshotSummary(snapshot) {
+  const activeAccounts = (snapshot?.accounts || []).filter(
+    (account) => !account.isArchived,
+  ).length;
+  return `${(snapshot?.transactions || []).length} ledger entries · ${activeAccounts} active accounts · ${(snapshot?.goals || []).length} goals · ${(snapshot?.investments || []).length} holdings`;
+}
+
 function normalizeAppData(parsed, user) {
   const parsedData = { ...parsed };
   delete parsedData.syncRevision;
@@ -1201,6 +1215,13 @@ export default function App({ user, onSignOut }) {
   const handleUseCloudCopy = () => {
     const cloudData = syncConflict?.data;
     if (!cloudData) return;
+    if (
+      !window.confirm(
+        "Replace this device's saved copy with the cloud copy? Unsynced changes on this device will be discarded.",
+      )
+    ) {
+      return;
+    }
     dataRef.current = cloudData;
     setData(cloudData);
     lastWrittenDataRef.current = JSON.stringify(cloudData);
@@ -1210,6 +1231,15 @@ export default function App({ user, onSignOut }) {
   };
 
   const handleKeepDeviceCopy = () => {
+    if (
+      !window.confirm(
+        syncConflict?.data
+          ? "Replace the cloud copy with this device's saved copy? This changes the data used on every device."
+          : "The cloud copy is missing. Restore it using this device's saved copy?",
+      )
+    ) {
+      return;
+    }
     void saveSnapshot(dataRef.current, true, true);
   };
 
@@ -1434,11 +1464,42 @@ export default function App({ user, onSignOut }) {
               role="alert"
               className="mb-5 space-y-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm"
             >
-              <p>{syncError || "This device and the cloud both have changes."}</p>
+              <h2 className="font-bold">
+                {syncError || "This device and the cloud both have changes."}
+              </h2>
               <p className="text-xs hm-text-muted">
-                Both copies are available here. Choosing one will replace the
-                other copy before syncing resumes.
+                {syncConflict.data
+                  ? "Review both copies before choosing. The app will not merge financial records automatically."
+                  : "The cloud copy is missing. Your device copy is still available to restore syncing."}
               </p>
+              <div className="grid gap-2 text-xs sm:grid-cols-2">
+                <div className="rounded-lg border hm-border p-3">
+                  <p className="font-bold">This device</p>
+                  <p className="mt-1 hm-text-muted">
+                    Last changed: {formatSyncTimestamp(data.lastUpdated)}
+                  </p>
+                  <p className="mt-1 hm-text-muted">
+                    {getSyncSnapshotSummary(data)}
+                  </p>
+                </div>
+                <div className="rounded-lg border hm-border p-3">
+                  <p className="font-bold">Cloud copy</p>
+                  {syncConflict.data ? (
+                    <>
+                      <p className="mt-1 hm-text-muted">
+                        Last changed: {formatSyncTimestamp(syncConflict.data.lastUpdated)}
+                      </p>
+                      <p className="mt-1 hm-text-muted">
+                        {getSyncSnapshotSummary(syncConflict.data)}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="mt-1 hm-text-muted">
+                      No cloud copy is available. You can restore it from this device.
+                    </p>
+                  )}
+                </div>
+              </div>
               <div className="flex flex-col gap-2 sm:flex-row">
                 {syncConflict.data && (
                   <button
@@ -1446,7 +1507,7 @@ export default function App({ user, onSignOut }) {
                     onClick={handleUseCloudCopy}
                     className="min-h-11 rounded-lg border hm-border px-3 py-2 text-xs font-bold cursor-pointer"
                   >
-                    Replace with cloud copy
+                    Replace this device with cloud copy
                   </button>
                 )}
                 <button
@@ -1454,11 +1515,13 @@ export default function App({ user, onSignOut }) {
                   onClick={handleKeepDeviceCopy}
                   className="min-h-11 rounded-lg hm-btn-primary px-3 py-2 text-xs font-bold cursor-pointer"
                 >
-                  Replace cloud with this device
+                  Replace cloud copy with this device
                 </button>
               </div>
               <p className="text-[11px] hm-text-muted">
-                Keeping this device’s copy replaces the current cloud version.
+                {syncConflict.data
+                  ? "Confirming either action permanently overwrites the other copy."
+                  : "Restoring from this device uploads its copy to the cloud."}
               </p>
             </div>
           )}
