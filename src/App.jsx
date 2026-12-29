@@ -42,7 +42,10 @@ import {
   applyLinkedContributionChange,
   linkLegacyContributionTransactions,
 } from "./engine/linkedContributions";
-import { hasUnresolvedDataConflict } from "./data/syncConflict";
+import {
+  hasUnresolvedDataConflict,
+  serializeSyncData,
+} from "./data/syncConflict";
 
 const STORAGE_KEY = "hanakasu_manntri_v4";
 const LEGACY_OWNER_UID_KEY = `${STORAGE_KEY}_legacy_owner_uid`;
@@ -337,7 +340,7 @@ export default function App({ user, onSignOut }) {
     const save = async () => {
       if (syncConflictRef.current && !resolveConflict) return false;
       const canonicalSnapshot = normalizeAppData(snapshot, user);
-      const serialized = JSON.stringify(canonicalSnapshot);
+      const serialized = serializeSyncData(canonicalSnapshot);
       if (!force && serialized === lastWrittenDataRef.current) return true;
 
       setSyncStatus("syncing");
@@ -400,8 +403,8 @@ export default function App({ user, onSignOut }) {
           remoteValue &&
           (hasLegacyFinancialPresets(remoteValue) ||
             !remoteValue.emergencyReserve ||
-            JSON.stringify(remoteData.transactions) !==
-              JSON.stringify(remoteValue.transactions) ||
+            serializeSyncData(remoteData.transactions) !==
+              serializeSyncData(remoteValue.transactions) ||
             remoteEmailChanged);
         const localData = dataRef.current;
 
@@ -418,8 +421,8 @@ export default function App({ user, onSignOut }) {
             setLegacyImportStatus(
               getLegacyImportStatus(user.uid, hasLegacyData, claimedBy),
             );
-            const localSerialized = JSON.stringify(localData);
-            const remoteSerialized = JSON.stringify(remoteData);
+            const localSerialized = serializeSyncData(localData);
+            const remoteSerialized = serializeSyncData(remoteData);
             if (
               hasUnresolvedDataConflict(localData, remoteData, null)
             ) {
@@ -474,8 +477,8 @@ export default function App({ user, onSignOut }) {
           return;
         }
 
-        const localSerialized = JSON.stringify(dataRef.current);
-        const remoteSerialized = JSON.stringify(remoteData);
+        const localSerialized = serializeSyncData(dataRef.current);
+        const remoteSerialized = serializeSyncData(remoteData);
         if (remoteSerialized === lastWrittenDataRef.current) {
           cloudRevisionRef.current = remoteRevision;
           if (remoteEmailChanged || remoteNeedsCanonicalSave) {
@@ -539,7 +542,7 @@ export default function App({ user, onSignOut }) {
       legacyImportStatus === "available" ||
       legacyImportStatus === "checking"
     ) return;
-    const serialized = JSON.stringify(data);
+    const serialized = serializeSyncData(data);
     if (serialized === lastWrittenDataRef.current) return;
     const timer = window.setTimeout(() => {
       void saveSnapshot(data);
@@ -1224,7 +1227,7 @@ export default function App({ user, onSignOut }) {
     }
     dataRef.current = cloudData;
     setData(cloudData);
-    lastWrittenDataRef.current = JSON.stringify(cloudData);
+    lastWrittenDataRef.current = serializeSyncData(cloudData);
     updateSyncConflict(null);
     setSyncError("");
     setSyncStatus("synced");
