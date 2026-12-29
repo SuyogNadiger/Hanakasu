@@ -6,7 +6,7 @@ export const ACCOUNT_TYPES = [
 
 export const PAYMENT_METHODS = ['UPI / GPay', 'Credit Card', 'Debit Card', 'Net Banking', 'Cash', 'Auto-Debit'];
 
-export const AUTOPAY_FREQUENCIES = ['Monthly', 'Quarterly', 'Half Yearly', 'Yearly'];
+export const AUTOPAY_FREQUENCIES = ['Monthly', 'Quarterly', 'Half Yearly', 'Yearly', 'Every N days'];
 
 export const DEFAULT_CATEGORIES = [
   {

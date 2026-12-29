@@ -13,6 +13,7 @@ import {
 import {
   computeFinancialState,
   evaluateMathExpression,
+  getNextRecurrenceDateISO,
   smartParseMagicInput,
 } from "./financeEngine.js";
 
@@ -196,6 +197,14 @@ test("magic parsing uses the selected primary account when no account is named",
   assert.equal(parsed.categoryId, "cat_food");
   assert.equal(parsed.subcategory, "Swiggy / Zomato");
   assert.equal(parsed.description, "Zomato");
+});
+
+test("custom autopay frequency advances by its configured number of days", () => {
+  assert.equal(getNextRecurrenceDateISO("2026-01-30", "Every N days", 28), "2026-02-27");
+  assert.throws(
+    () => getNextRecurrenceDateISO("2026-01-30", "Every N days", 0),
+    /positive number of days/,
+  );
 });
 
 test("magic parsing prefers an explicit currency amount over item quantities", () => {

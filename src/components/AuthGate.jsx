@@ -17,6 +17,19 @@ export default function AuthGate({ children }) {
     if (!firebaseConfigured || !auth) return undefined;
     let active = true;
     let unsubscribe;
+    const offlineFallbackTimer = window.setTimeout(() => {
+      if (!active) return;
+      const cachedUser = auth.currentUser;
+      if (cachedUser?.emailVerified) {
+        setSession({ user: cachedUser, loading: false, error: "" });
+      } else if (!navigator.onLine) {
+        setSession({
+          user: null,
+          loading: false,
+          error: "You’re offline and no verified account session is available on this device. Connect once to sign in.",
+        });
+      }
+    }, 3000);
 
     setPersistence(auth, browserLocalPersistence)
       .then(() => {
@@ -44,6 +57,7 @@ export default function AuthGate({ children }) {
 
     return () => {
       active = false;
+      window.clearTimeout(offlineFallbackTimer);
       unsubscribe?.();
     };
   }, []);

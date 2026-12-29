@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import {
   Mail, Download, Upload, CheckCircle2, RotateCcw,
-  Lock, KeyRound, AlertTriangle
+  Lock, KeyRound, AlertTriangle, Fingerprint
 } from 'lucide-react';
 import { triggerWorkableAlert } from '../engine/financeEngine';
+import { registerBiometricUnlock } from '../utils/biometricUnlock';
 
 export default function ProfileModal({
   data,
@@ -25,6 +26,7 @@ export default function ProfileModal({
   const [generatedPinOtp, setGeneratedPinOtp] = useState(null);
   const [pinOtpInput, setPinOtpInput] = useState('');
   const [pinChangeVerified, setPinChangeVerified] = useState(false);
+  const [biometricBusy, setBiometricBusy] = useState(false);
 
   const [floater, setFloater] = useState(null);
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
@@ -75,7 +77,11 @@ export default function ProfileModal({
   // Immediately persist new PIN upon OTP verification
   const handleVerifyPinOtp = () => {
     if (pinOtpInput.trim() === generatedPinOtp) {
-      const updatedSettings = { ...draftSettings, pinCode: newPinDraft };
+      const updatedSettings = {
+        ...draftSettings,
+        pinCode: newPinDraft,
+        ...(newPinDraft ? {} : { biometricEnabled: false, biometricCredentialId: '' }),
+      };
       setDraftSettings(updatedSettings);
       onSaveProfileAndSettings(draftProfile, updatedSettings);
       setPinChangeVerified(true);
@@ -149,8 +155,47 @@ export default function ProfileModal({
       return;
     }
 
-    onSaveProfileAndSettings(draftProfile, draftSettings);
+    onSaveProfileAndSettings(
+      draftProfile,
+      draftSettings.pinCode
+        ? draftSettings
+        : { ...draftSettings, biometricEnabled: false, biometricCredentialId: '' },
+    );
     triggerFloater('success', 'Changes Saved Successfully ✓ Your profile is locked in.');
+  };
+
+  const handleBiometricToggle = async (enabled) => {
+    if (!draftSettings.pinCode) return;
+    if (!enabled) {
+      const updatedSettings = {
+        ...draftSettings,
+        biometricEnabled: false,
+        biometricCredentialId: '',
+      };
+      setDraftSettings(updatedSettings);
+      onSaveProfileAndSettings(draftProfile, updatedSettings);
+      triggerFloater('success', 'Biometric unlock disabled.');
+      return;
+    }
+
+    setBiometricBusy(true);
+    try {
+      const credentialId = await registerBiometricUnlock(
+        draftProfile.email || draftProfile.name,
+      );
+      const updatedSettings = {
+        ...draftSettings,
+        biometricEnabled: true,
+        biometricCredentialId: credentialId,
+      };
+      setDraftSettings(updatedSettings);
+      onSaveProfileAndSettings(draftProfile, updatedSettings);
+      triggerFloater('success', 'Biometric unlock enabled on this device.');
+    } catch (error) {
+      triggerFloater('error', error.message || 'Unable to enable biometric unlock.');
+    } finally {
+      setBiometricBusy(false);
+    }
   };
 
   return (
@@ -306,6 +351,8 @@ export default function ProfileModal({
               <div className="flex gap-2">
                 <input
                   type="password"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
                   maxLength={4}
                   placeholder="Enter new 4-digit PIN"
                   value={newPinDraft}
@@ -325,10 +372,12 @@ export default function ProfileModal({
                 <div className="flex gap-2 pt-1">
                   <input
                     type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
                     maxLength={6}
                     placeholder="Enter 6-digit OTP from Email"
                     value={pinOtpInput}
-                    onChange={(e) => setPinOtpInput(e.target.value)}
+                    onChange={(e) => setPinOtpInput(e.target.value.replace(/\D/g, ''))}
                     className="hm-input font-mono-num flex-1"
                   />
                   <button
@@ -340,7 +389,31 @@ export default function ProfileModal({
                   </button>
                 </div>
               )}
+
             </div>
+          )}
+
+          <label className={`flex items-center justify-between gap-4 rounded-xl border hm-border p-4 ${draftSettings.pinCode ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'}`}>
+            <span className="flex items-center gap-2">
+              <Fingerprint size={17} />
+              <span>
+                <span className="block font-bold">Biometric unlock</span>
+                <span className="block text-[11px] hm-text-muted">
+                  Use your device’s supported biometric or screen-lock verification.
+                </span>
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              checked={Boolean(draftSettings.biometricEnabled && draftSettings.biometricCredentialId)}
+              disabled={!draftSettings.pinCode || biometricBusy}
+              onChange={(event) => void handleBiometricToggle(event.target.checked)}
+              aria-label="Enable biometric unlock"
+              className="h-4 w-4 accent-current"
+            />
+          </label>
+          {!draftSettings.pinCode && (
+            <p className="text-[11px] hm-text-muted">Set a PIN before enabling biometric unlock.</p>
           )}
         </div>
 
@@ -415,6 +488,7 @@ export default function ProfileModal({
                   id="reset-pin"
                   type="password"
                   inputMode="numeric"
+                  pattern="[0-9]*"
                   maxLength={4}
                   autoComplete="current-password"
                   value={resetCredential}
@@ -440,6 +514,7 @@ export default function ProfileModal({
                       id="reset-otp"
                       type="text"
                       inputMode="numeric"
+                      pattern="[0-9]*"
                       autoComplete="one-time-code"
                       maxLength={6}
                       value={resetOtpInput}

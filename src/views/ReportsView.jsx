@@ -35,6 +35,12 @@ export default function ReportsView({
 
   const [newInvName, setNewInvName] = useState('');
   const [newInvType, setNewInvType] = useState('Mutual Fund (SIP)');
+  const [newInvMode, setNewInvMode] = useState('SIP (Monthly)');
+  const [newInvAmount, setNewInvAmount] = useState('');
+  const [newInvCurrentValue, setNewInvCurrentValue] = useState('');
+  const [newInvSipAmount, setNewInvSipAmount] = useState('');
+  const [newInvSipDay, setNewInvSipDay] = useState('1');
+  const [newInvAccountId, setNewInvAccountId] = useState(bankAccounts[0]?.id || '');
 
   const {
     netWorth,
@@ -49,10 +55,7 @@ export default function ReportsView({
     totalInvestmentValue,
     computedAccounts
   } = finState;
-  const reserveSourceName =
-    reserveDraft.sourceAccountId === 'liquid_mf'
-      ? 'Liquid fund'
-      : computedAccounts.find((account) => account.id === reserveDraft.sourceAccountId)?.name || 'Bank account';
+  const reserveSourceName = data.emergencyReserve?.sourceAccountId || 'Not specified';
 
   return (
     <div className="space-y-10">
@@ -199,16 +202,14 @@ export default function ReportsView({
               </label>
               <label className="text-[10px] font-bold uppercase hm-text-muted">
                 Saved in
-                <select
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Liquid fund, FD in SBI, PPF..."
                   value={reserveDraft.sourceAccountId}
                   onChange={(event) => setReserveDraft({ ...reserveDraft, sourceAccountId: event.target.value })}
                   className="hm-input mt-1 w-full rounded-lg px-2.5 py-2 text-xs normal-case"
-                >
-                  <option value="liquid_mf">Liquid fund</option>
-                  {bankAccounts.map((account) => (
-                    <option key={account.id} value={account.id}>{account.name}</option>
-                  ))}
-                </select>
+                />
               </label>
               <label className="text-[10px] font-bold uppercase hm-text-muted">
                 Amount to lock
@@ -222,46 +223,7 @@ export default function ReportsView({
                   className="hm-input mt-1 w-full rounded-lg px-2.5 py-2 text-xs normal-case"
                 />
               </label>
-              {reserveDraft.sourceAccountId === 'liquid_mf' && (
-                <div className="text-[10px] font-bold uppercase hm-text-muted">
-                  Liquid fund total
-                  {editingLiquidMf ? (
-                    <div className="mt-1 flex gap-1">
-                      <input
-                        type="number"
-                        min="0"
-                        step="any"
-                        autoFocus
-                        value={liquidMfInput}
-                        onChange={(event) => setLiquidMfInput(event.target.value)}
-                        className="hm-input min-w-0 flex-1 rounded-lg px-2 py-2 text-xs normal-case"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onAlterLiquidMf(Number(liquidMfInput), liquidMfGrossBalance);
-                          setEditingLiquidMf(false);
-                        }}
-                        className="rounded-lg hm-btn-primary p-2 cursor-pointer"
-                        aria-label="Save liquid fund total"
-                      >
-                        <Check size={14} />
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingLiquidMf(true);
-                        setLiquidMfInput(String(liquidMfGrossBalance));
-                      }}
-                      className="mt-1 flex w-full items-center justify-between rounded-lg border hm-border px-2.5 py-2 text-xs normal-case"
-                    >
-                      {formatINR(liquidMfGrossBalance, hideBalances, true)} <Pencil size={12} />
-                    </button>
-                  )}
-                </div>
-              )}
+
               <div className="flex items-end sm:col-span-2">
                 <button type="submit" className="rounded-lg hm-btn-primary px-3 py-2 text-xs font-bold cursor-pointer">
                   Save reserve settings
@@ -351,7 +313,7 @@ export default function ReportsView({
                       <p className="font-extrabold text-sm">{inv.name}</p>
                       <p className="text-[11px] hm-text-muted">
                         {inv.type}
-                        {inv.sipAmount > 0 && ` • Auto-SIP: ${formatINR(inv.sipAmount)} on Day ${inv.sipDay || 1}`}
+                        {inv.investmentMode === 'One-time Lumpsum' ? ' • One-time Investment' : inv.sipAmount > 0 ? ` • Auto-SIP: ${formatINR(inv.sipAmount)} on Day ${inv.sipDay || 1}` : ''}
                       </p>
                     </div>
                   </div>

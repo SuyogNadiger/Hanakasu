@@ -121,8 +121,20 @@ export function evaluateMathExpression(expr) {
   }
 }
 
-export function getNextRecurrenceDateISO(dateStr, frequency = "Monthly") {
+export function getNextRecurrenceDateISO(
+  dateStr,
+  frequency = "Monthly",
+  intervalDays = 0,
+) {
   const base = parseLocalDateISO(dateStr) || new Date();
+  if (frequency === "Every N days") {
+    const days = Number(intervalDays);
+    if (!Number.isInteger(days) || days < 1) {
+      throw new Error("A custom autopay interval must be a positive number of days.");
+    }
+    base.setDate(base.getDate() + days);
+    return `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, "0")}-${String(base.getDate()).padStart(2, "0")}`;
+  }
   const monthDelta =
     {
       Monthly: 1,

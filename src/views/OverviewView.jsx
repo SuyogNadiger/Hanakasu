@@ -548,11 +548,13 @@ export default function OverviewView({
               </p>
               <input
                 type="password"
+                inputMode="numeric"
+                pattern="[0-9]*"
                 maxLength={4}
                 autoFocus
                 value={pinAttempt}
                 onChange={(e) => {
-                  const val = e.target.value;
+                  const val = e.target.value.replace(/\D/g, '').slice(0, 4);
                   setPinAttempt(val);
                   setPinError('');
                   if (val === configuredPin) {

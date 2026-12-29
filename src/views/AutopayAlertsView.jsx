@@ -8,6 +8,9 @@ import {
   Check,
   X,
   AlertTriangle,
+  Plus,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { AUTOPAY_FREQUENCIES } from "../data/defaults";
 import {
@@ -35,7 +38,12 @@ export default function AutopayAlertsView({
   const [category, setCategory] = useState("SIP");
   const [amount, setAmount] = useState("");
   const [frequency, setFrequency] = useState("Monthly");
+  const [intervalDays, setIntervalDays] = useState("");
   const [deductDate, setDeductDate] = useState(getTodayISO());
+  const [linkedInvestmentId, setLinkedInvestmentId] = useState("");
+  const [rulesOpen, setRulesOpen] = useState(
+    () => !window.matchMedia("(max-width: 639px)").matches,
+  );
   const [accountId, setAccountId] = useState(
     data.accounts.find((account) => account.type !== "credit")?.id || "",
   );
@@ -159,13 +167,30 @@ export default function AutopayAlertsView({
           <h2 className="text-sm font-extrabold uppercase tracking-wider">
             Fixed Auto-Deducting Rules (SIPs, EMIs, Insurance & Subscriptions)
           </h2>
+          <button
+            type="button"
+            onClick={() => setRulesOpen((open) => !open)}
+            aria-expanded={rulesOpen}
+            className="ml-auto flex items-center gap-1 rounded-lg border hm-border px-2.5 py-1.5 text-[11px] font-bold sm:hidden"
+          >
+            {rulesOpen ? "Hide" : "Show"}
+            {rulesOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+          </button>
         </div>
 
         {/* Point 1: Creation Form with Monthly/Quarterly/Half Yearly/Yearly + Particular Deduction Date */}
+        <div className={rulesOpen ? "space-y-4" : "hidden space-y-4 sm:block"}>
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (!title.trim() || !amount || !deductDate) return;
+            if (
+              !title.trim() ||
+              !amount ||
+              !deductDate ||
+              (frequency === "Every N days" &&
+                (!Number.isInteger(Number(intervalDays)) || Number(intervalDays) < 1)) ||
+              (category === "SIP" && !linkedInvestmentId)
+            ) return;
             const dayNum = Number(deductDate.split("-")[2]) || 1;
             onAddAutopay({
               id: "auto_" + Date.now(),
@@ -173,70 +198,94 @@ export default function AutopayAlertsView({
               category,
               amount: Number(amount),
               frequency,
+              ...(frequency === "Every N days"
+                ? { intervalDays: Number(intervalDays) }
+                : {}),
               deductDate,
               deductDay: dayNum,
               accountId,
+              ...(category === "SIP" ? { linkedInvestmentId } : {}),
             });
             setTitle("");
             setAmount("");
+            setLinkedInvestmentId("");
           }}
-          className="p-4 rounded-2xl border hm-surface hm-border grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 text-xs overflow-hidden"
+          className="space-y-3"
         >
-          <input
-            type="text"
-            required
-            placeholder="Instruction Name (e.g. LIC, SIP)"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            className="hm-input rounded-xl px-3 py-2.5 outline-none"
-          />
+          <div className="p-4 rounded-2xl border hm-surface hm-border grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+            <input
+              type="text"
+              required
+              placeholder="Instruction Name (e.g. LIC, SIP)"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className="hm-input rounded-xl px-3 py-2.5 outline-none"
+            />
 
-          <select
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            className="hm-input rounded-xl px-2.5 py-2.5 outline-none"
-          >
-            <option value="SIP">SIP</option>
-            <option value="EMI">EMI</option>
-            <option value="Insurance">Insurance</option>
-            <option value="Subscription">Subscription</option>
-            <option value="Bill">Fixed Bill</option>
-          </select>
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              className="hm-input rounded-xl px-2.5 py-2.5 outline-none"
+            >
+              <option value="SIP">SIP</option>
+              <option value="EMI">EMI</option>
+              <option value="Insurance">Insurance</option>
+              <option value="Subscription">Subscription</option>
+              <option value="Bill">Fixed Bill</option>
+            </select>
 
-          <input
-            type="number"
-            required
-            placeholder="₹ Amount"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            className="hm-input font-mono-num rounded-xl px-3 py-2.5 outline-none"
-          />
+            <input
+              type="number"
+              required
+              placeholder="₹ Amount"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              className="hm-input font-mono-num rounded-xl px-3 py-2.5 outline-none"
+            />
 
-          <select
-            value={frequency}
-            onChange={(e) => setFrequency(e.target.value)}
-            className="hm-input rounded-xl px-2.5 py-2.5 outline-none"
-          >
-            {AUTOPAY_FREQUENCIES.map((freq) => (
-              <option key={freq} value={freq}>
-                {freq}
-              </option>
-            ))}
-          </select>
+            <select
+              value={frequency}
+              onChange={(e) => setFrequency(e.target.value)}
+              className="hm-input rounded-xl px-2.5 py-2.5 outline-none"
+            >
+              {AUTOPAY_FREQUENCIES.map((freq) => (
+                <option key={freq} value={freq}>
+                  {freq}
+                </option>
+              ))}
+            </select>
 
-          <CalendarDatePicker
-            required
-            value={deductDate}
-            onChange={setDeductDate}
-            ariaLabel="Autopay deduction date"
-            className="min-w-0"
-          />
+            {frequency === "Every N days" && (
+              <label className="hm-text-muted">
+                Repeat every
+                <span className="mt-1 flex items-center gap-2">
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    required
+                    value={intervalDays}
+                    onChange={(e) => setIntervalDays(e.target.value)}
+                    className="hm-input font-mono-num w-full rounded-xl px-3 py-2.5 text-xs"
+                    aria-label="Custom interval in days"
+                  />
+                  <span>days</span>
+                </span>
+              </label>
+            )}
 
-          <div className="flex gap-2">
+            <CalendarDatePicker
+              required
+              value={deductDate}
+              onChange={setDeductDate}
+              ariaLabel="Autopay deduction date"
+              className="min-w-0"
+            />
+
             <select
               value={accountId}
               onChange={(e) => setAccountId(e.target.value)}
-              className="hm-input flex-1 rounded-xl px-2.5 py-2.5 outline-none"
+              className="hm-input rounded-xl px-2.5 py-2.5 outline-none"
             >
               {spendableBanks.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -244,13 +293,34 @@ export default function AutopayAlertsView({
                 </option>
               ))}
             </select>
-            <button
-              type="submit"
-              className="px-4 rounded-xl hm-btn-primary font-extrabold uppercase tracking-wider cursor-pointer shrink-0"
-            >
-              + Add
-            </button>
+
+            {category === "SIP" && (
+              <label className="hm-text-muted">
+                Link to investment
+                <select
+                  required
+                  value={linkedInvestmentId}
+                  onChange={(e) => setLinkedInvestmentId(e.target.value)}
+                  className="hm-input mt-1 w-full rounded-xl px-2.5 py-2.5 text-xs"
+                >
+                  <option value="">Select a SIP / investment</option>
+                  {(data.investments || []).map((investment) => (
+                    <option key={investment.id} value={investment.id}>
+                      {investment.name}
+                    </option>
+                  ))}
+                  <option value="__create__">Create new SIP from this rule</option>
+                </select>
+              </label>
+            )}
           </div>
+
+          <button
+            type="submit"
+            className="w-full sm:w-auto px-5 py-2.5 rounded-xl hm-btn-primary font-extrabold uppercase tracking-wider cursor-pointer flex items-center justify-center gap-1.5 text-xs"
+          >
+            <Plus size={14} /> Add Rule
+          </button>
         </form>
 
         {/* Point 2: Created Rules List with Full Pencil Edit for ALL Data */}
@@ -337,6 +407,23 @@ export default function AutopayAlertsView({
                           </option>
                         ))}
                       </select>
+                      {ruleDraft.frequency === "Every N days" && (
+                        <input
+                          type="number"
+                          min="1"
+                          step="1"
+                          required
+                          aria-label="Custom interval in days"
+                          value={ruleDraft.intervalDays || ""}
+                          onChange={(e) =>
+                            setRuleDraft({
+                              ...ruleDraft,
+                              intervalDays: Number(e.target.value),
+                            })
+                          }
+                          className="hm-input mt-1 w-full rounded-xl px-2.5 py-2"
+                        />
+                      )}
                     </div>
 
                     <div>
@@ -388,6 +475,14 @@ export default function AutopayAlertsView({
                       <button
                         type="button"
                         onClick={() => {
+                          if (
+                            ruleDraft.frequency === "Every N days" &&
+                            (!Number.isInteger(Number(ruleDraft.intervalDays)) ||
+                              Number(ruleDraft.intervalDays) < 1)
+                          ) {
+                            alert("Enter a repeat interval of at least 1 day.");
+                            return;
+                          }
                           onUpdateAutopay(rule.id, ruleDraft);
                           setEditingRuleId(null);
                         }}
@@ -410,7 +505,9 @@ export default function AutopayAlertsView({
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
                     <div className="min-w-0 flex-1">
                       <span className="px-2 py-0.5 rounded border hm-elevated hm-border text-[10px] font-bold mr-2 inline-block whitespace-nowrap">
-                        {rule.category} • {rule.frequency}
+                        {rule.category} • {rule.frequency === "Every N days"
+                          ? `Every ${rule.intervalDays || "?"} days`
+                          : rule.frequency}
                       </span>
                       <strong className="text-sm font-extrabold">
                         {rule.title}
@@ -467,6 +564,7 @@ export default function AutopayAlertsView({
               </div>
             );
           })}
+        </div>
         </div>
       </section>
 

@@ -34,7 +34,8 @@ import GoalsView from "./views/GoalsView";
 import ReportsView from "./views/ReportsView";
 import AutopayAlertsView from "./views/AutopayAlertsView";
 import CategoriesView from "./views/CategoriesView";
-import { Lock, BellRing, Plus } from "lucide-react";
+import { Lock, BellRing, Plus, Fingerprint } from "lucide-react";
+import { authenticateWithBiometric } from "./utils/biometricUnlock";
 
 const STORAGE_KEY = "hanakasu_manntri_v4";
 const LEGACY_OWNER_UID_KEY = `${STORAGE_KEY}_legacy_owner_uid`;
@@ -148,7 +149,7 @@ export default function App({ user, onSignOut }) {
     return createDefaultUserData(user);
   });
   const [dataReady, setDataReady] = useState(() =>
-    Boolean(localStorage.getItem(storageKey)),
+    Boolean(localStorage.getItem(storageKey)) || !navigator.onLine,
   );
 
   const [syncStatus, setSyncStatus] = useState("syncing");
@@ -196,6 +197,27 @@ export default function App({ user, onSignOut }) {
 
   const [unlocked, setUnlocked] = useState(() => !data.settings?.pinCode);
   const [pinInput, setPinInput] = useState("");
+  const [biometricError, setBiometricError] = useState("");
+  const [biometricBusy, setBiometricBusy] = useState(false);
+
+  const handleBiometricUnlock = async () => {
+    setBiometricError("");
+    setBiometricBusy(true);
+    try {
+      const authenticated = await authenticateWithBiometric(
+        data.settings.biometricCredentialId,
+      );
+      if (authenticated) {
+        setUnlocked(true);
+      } else {
+        setBiometricError("Biometric verification did not match this device.");
+      }
+    } catch (error) {
+      setBiometricError(error.message || "Biometric verification failed.");
+    } finally {
+      setBiometricBusy(false);
+    }
+  };
 
   const navigateToTab = useCallback((tab) => {
     if (!APP_TABS.has(tab) || tab === activeTab) return;
@@ -469,6 +491,7 @@ export default function App({ user, onSignOut }) {
       const nextDateISO = getNextRecurrenceDateISO(
         rule.deductDate,
         rule.frequency,
+        rule.intervalDays,
       );
       const fallbackAccountId = data.accounts.find(
         (account) => account.type !== "credit",
@@ -836,6 +859,7 @@ export default function App({ user, onSignOut }) {
     const nextDateISO = getNextRecurrenceDateISO(
       rule.deductDate || getTodayISO(),
       rule.frequency,
+      rule.intervalDays,
     );
 
     // Issue 7: Validate and resolve the account to deduct from
@@ -943,6 +967,16 @@ export default function App({ user, onSignOut }) {
   const handleManualSync = () => {
     void saveSnapshot(dataRef.current, true);
   };
+
+  useEffect(() => {
+    const handleOnline = () => {
+      if (initialCloudLoadRef.current) {
+        void saveSnapshot(dataRef.current, true);
+      }
+    };
+    window.addEventListener("online", handleOnline);
+    return () => window.removeEventListener("online", handleOnline);
+  }, [saveSnapshot]);
 
   const handleSignOut = async () => {
     if (Number(dataRef.current.lastUpdated) > 0) {
@@ -1064,17 +1098,33 @@ export default function App({ user, onSignOut }) {
           </h2>
           <input
             type="password"
+            inputMode="numeric"
+            pattern="[0-9]*"
             maxLength={4}
             autoFocus
             value={pinInput}
             onChange={(e) => {
-              const val = e.target.value;
+              const val = e.target.value.replace(/\D/g, "").slice(0, 4);
               setPinInput(val);
               if (val === data.settings.pinCode) setUnlocked(true);
             }}
             placeholder="••••"
             className="hm-input font-mono-num w-full text-center text-lg font-extrabold tracking-widest"
           />
+          {data.settings.biometricEnabled && data.settings.biometricCredentialId && (
+            <button
+              type="button"
+              onClick={() => void handleBiometricUnlock()}
+              disabled={biometricBusy}
+              className="mx-auto flex items-center justify-center gap-2 rounded-xl border hm-border px-4 py-2.5 text-xs font-bold cursor-pointer disabled:opacity-50"
+            >
+              <Fingerprint size={16} />
+              {biometricBusy ? "Verifying…" : "Unlock with biometrics"}
+            </button>
+          )}
+          {biometricError && (
+            <p role="alert" className="text-xs text-rose-500">{biometricError}</p>
+          )}
         </div>
       </div>
     );
@@ -1148,7 +1198,7 @@ export default function App({ user, onSignOut }) {
               </button>
             </div>
           )}
-          {activeTab === "overview" && (
+          {["overview", "transactions"].includes(activeTab) && (
             <OverviewView
               finState={finState}
               data={data}
@@ -1381,12 +1431,45 @@ export default function App({ user, onSignOut }) {
               data={data}
               finState={finState}
               hideBalances={data.settings.hideBalances}
-              onAddAutopay={(r) =>
-                updateLocalData((prev) => ({
-                  ...prev,
-                  autopayRules: [...(prev.autopayRules || []), r],
-                }))
-              }
+              onAddAutopay={(r) => {
+                updateLocalData((prev) => {
+                  const rule = { ...r };
+                  const investments = [...(prev.investments || [])];
+                  if (rule.category === "SIP") {
+                    if (rule.linkedInvestmentId === "__create__") {
+                      const investmentId = `inv_${Date.now()}`;
+                      const name = rule.title.replace(/^SIP:\s*/i, "");
+                      investments.push({
+                        id: investmentId,
+                        name,
+                        brand: name.toLowerCase(),
+                        type: "Mutual Fund",
+                        investmentMode: "SIP (Monthly)",
+                        investedAmount: 0,
+                        currentValue: 0,
+                        sipAmount: Number(rule.amount) || 0,
+                        sipDay: Number(rule.deductDay) || 1,
+                        accountId: rule.accountId || "",
+                      });
+                      rule.linkedInvestmentId = investmentId;
+                    } else {
+                      const investment = investments.find(
+                        (item) => item.id === rule.linkedInvestmentId,
+                      );
+                      if (investment) {
+                        investment.sipAmount = Number(rule.amount) || 0;
+                        investment.sipDay = Number(rule.deductDay) || 1;
+                        investment.investmentMode = "SIP (Monthly)";
+                      }
+                    }
+                  }
+                  return {
+                    ...prev,
+                    autopayRules: [...(prev.autopayRules || []), rule],
+                    investments,
+                  };
+                });
+              }}
               onUpdateAutopay={(id, chg) =>
                 updateLocalData((prev) => ({
                   ...prev,

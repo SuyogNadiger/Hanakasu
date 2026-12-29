@@ -26,7 +26,7 @@ export function subscribeToUserData(uid, onData, onError) {
 
   const startSubscription = async () => {
     try {
-      await getCurrentUser(uid).getIdToken(true);
+      getCurrentUser(uid);
       if (cancelled) return;
       const { subscribeToFirestoreUserData } = await import("./firestoreClient.js");
       if (cancelled) return;
