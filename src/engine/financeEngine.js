@@ -43,6 +43,48 @@ export const getCurrentTimeStr = () => {
   });
 };
 
+function getTransactionTimeSeconds(transaction) {
+  const time = String(transaction?.time || "").trim();
+  const match =
+    /^(\d{1,2}):([0-5]\d)(?::([0-5]\d))?\s*(am|pm)?$/i.exec(time);
+  if (match) {
+    let hour = Number(match[1]);
+    const suffix = match[4]?.toLowerCase();
+    if (suffix) {
+      if (hour < 1 || hour > 12) return getCreatedAtTimeSeconds(transaction);
+      hour %= 12;
+      if (suffix === "pm") hour += 12;
+    } else if (hour > 23) {
+      return getCreatedAtTimeSeconds(transaction);
+    }
+    return hour * 3600 + Number(match[2]) * 60 + Number(match[3] || 0);
+  }
+  return getCreatedAtTimeSeconds(transaction);
+}
+
+function getCreatedAtTimeSeconds(transaction) {
+  const value = transaction?.createdAt;
+  const timestamp = Number.isFinite(Number(value))
+    ? Number(value)
+    : Date.parse(value);
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return 0;
+  const date = new Date(timestamp);
+  return date.getHours() * 3600 + date.getMinutes() * 60 + date.getSeconds();
+}
+
+export function compareTransactionsByDateTimeDesc(first, second) {
+  const dateOrder = String(second.date || "").localeCompare(
+    String(first.date || ""),
+  );
+  if (dateOrder !== 0) return dateOrder;
+
+  const timeOrder =
+    getTransactionTimeSeconds(second) - getTransactionTimeSeconds(first);
+  if (timeOrder !== 0) return timeOrder;
+
+  return (Number(second.createdAt) || 0) - (Number(first.createdAt) || 0);
+}
+
 export const getCurrentMonthKey = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;

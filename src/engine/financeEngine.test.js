@@ -12,12 +12,28 @@ import {
 } from "../data/defaults.js";
 import {
   computeFinancialState,
+  compareTransactionsByDateTimeDesc,
   evaluateMathExpression,
   getCreditCardBalanceAfterTransactionChange,
   getMonthlyExpenseAfterTransactionChange,
   getNextRecurrenceDateISO,
   smartParseMagicInput,
 } from "./financeEngine.js";
+
+test("ledger transaction sorting uses entered times including seconds", () => {
+  const transactions = [
+    { id: "earlier", date: "2026-12-30", time: "09:45:12 pm", createdAt: 300 },
+    { id: "later", date: "2026-12-30", time: "09:45:13 pm", createdAt: 100 },
+    { id: "next-day", date: "2026-12-31", time: "00:01:00", createdAt: 50 },
+  ];
+
+  assert.deepEqual(
+    transactions
+      .sort(compareTransactionsByDateTimeDesc)
+      .map((transaction) => transaction.id),
+    ["next-day", "later", "earlier"],
+  );
+});
 
 test("new user defaults keep Cash Wallet and categories without seeded assets", () => {
   assert.deepEqual(DEFAULT_ACCOUNTS.map((account) => account.id), ["acc_cash"]);

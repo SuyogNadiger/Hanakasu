@@ -3,7 +3,11 @@ import {
   SlidersHorizontal, Download, Plus, Settings, Star,
   RotateCcw, Users, Trash2, Edit2, BellPlus, X, AlertTriangle
 } from 'lucide-react';
-import { formatINR, parseLocalDateISO } from '../engine/financeEngine';
+import {
+  compareTransactionsByDateTimeDesc,
+  formatINR,
+  parseLocalDateISO,
+} from '../engine/financeEngine';
 import { BrandLogo } from '../components/Sidebar';
 
 export default function TransactionsView({
@@ -92,7 +96,7 @@ export default function TransactionsView({
         const matchStar = !starredOnly || Boolean(tx.starred);
         return matchSearch && matchType && matchAcc && matchStar;
       })
-      .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+      .sort(compareTransactionsByDateTimeDesc);
   }, [
     transactions,
     search,
