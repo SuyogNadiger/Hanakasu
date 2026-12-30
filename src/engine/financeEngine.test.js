@@ -16,6 +16,7 @@ import {
   evaluateMathExpression,
   getCreditCardBalanceAfterTransactionChange,
   getMonthlyExpenseAfterTransactionChange,
+  getNextAutopayDateISO,
   getNextRecurrenceDateISO,
   smartParseMagicInput,
 } from "./financeEngine.js";
@@ -273,6 +274,18 @@ test("monthly recurrence returns to its original day after a short month", () =>
 
   assert.equal(februaryDate, "2026-02-28");
   assert.equal(getNextRecurrenceDateISO(februaryDate, "Monthly", 0, 31), "2026-03-31");
+});
+
+test("autopay recording advances to the next date on its schedule", () => {
+  const rule = {
+    deductDate: "2027-01-01",
+    deductDay: 1,
+    frequency: "Monthly",
+  };
+
+  assert.equal(getNextAutopayDateISO(rule, "2027-01-01"), "2027-02-01");
+  assert.equal(getNextAutopayDateISO(rule, "2027-01-05"), "2027-02-01");
+  assert.equal(getNextAutopayDateISO(rule, "2026-12-30"), "2027-02-01");
 });
 
 test("monthly savings and chart values use each month's income minus expenses", () => {

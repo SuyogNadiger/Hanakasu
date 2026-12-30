@@ -207,6 +207,23 @@ export function getNextRecurrenceDateISO(
   return `${targetMonth.getFullYear()}-${String(targetMonth.getMonth() + 1).padStart(2, "0")}-${String(targetDay).padStart(2, "0")}`;
 }
 
+export function getNextAutopayDateISO(rule, recordedDate) {
+  const dateToAdvance = recordedDate || rule.deductDate || getTodayISO();
+  const scheduledDate = rule.deductDate || dateToAdvance;
+  const baseDate =
+    scheduledDate > dateToAdvance ? scheduledDate : dateToAdvance;
+  const anchorDay =
+    Number(rule.deductDay) ||
+    (rule.deductDate ? Number(rule.deductDate.slice(-2)) : undefined);
+
+  return getNextRecurrenceDateISO(
+    baseDate,
+    rule.frequency,
+    rule.intervalDays,
+    anchorDay,
+  );
+}
+
 export function getMonthlyExpenseAfterTransactionChange(
   currentTotal,
   previousTransaction,

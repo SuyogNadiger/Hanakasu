@@ -14,7 +14,7 @@ import {
   computeFinancialState,
   getCurrentMonthKey,
   getTodayISO,
-  getNextRecurrenceDateISO,
+  getNextAutopayDateISO,
   getMonthlyExpenseAfterTransactionChange,
   getCreditCardBalanceAfterTransactionChange,
   formatDateDisplay,
@@ -733,12 +733,7 @@ export default function App({ user, onSignOut }) {
       ) {
         return;
       }
-      const nextDateISO = getNextRecurrenceDateISO(
-        rule.deductDate,
-        rule.frequency,
-        rule.intervalDays,
-        rule.deductDay,
-      );
+      const nextDateISO = getNextAutopayDateISO(rule, rule.deductDate);
       const validAccId = data.accounts.some(
         (account) =>
           account.id === rule.accountId &&
@@ -1225,12 +1220,7 @@ export default function App({ user, onSignOut }) {
       alert("This SIP needs an active linked holding in Wealth before it can be recorded.");
       return;
     }
-    const nextDateISO = getNextRecurrenceDateISO(
-      getTodayISO(),
-      rule.frequency,
-      rule.intervalDays,
-      rule.deductDay,
-    );
+    const nextDateISO = getNextAutopayDateISO(rule, getTodayISO());
 
     const validAccId = data.accounts.some(
       (account) =>

@@ -702,7 +702,7 @@ export default function AutopayAlertsView({
                         {rule.title}
                       </strong>
                       <span className="hm-text-muted ml-2 block sm:inline">
-                        (Next ledger date:{" "}
+                        (Next payment date:{" "}
                         <strong>
                           {rule.deductDate
                             ? formatDateDisplay(rule.deductDate)
