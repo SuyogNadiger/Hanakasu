@@ -403,7 +403,7 @@ export default function TransactionsView({
                     return (
                       <div
                         key={tx.id}
-                        className="relative p-3 rounded-2xl hover:bg-[#412D15]/15 transition flex items-center justify-between gap-3"
+                        className="relative p-3 rounded-2xl hover:bg-[#412D15]/15 hm-hover-surface transition flex items-center justify-between gap-3"
                       >
                         {/* Left: Category Circle + Compact Info */}
                         <div className="flex items-center gap-3.5 min-w-0">
@@ -487,7 +487,7 @@ export default function TransactionsView({
                                     onUpdateTxDirect({ ...tx, starred: !tx.starred });
                                     setOpenGearId(null);
                                   }}
-                                  className="w-full px-3 py-2 rounded-xl text-left font-semibold flex items-center gap-2 hover:bg-[#412D15]/25 cursor-pointer"
+                                  className="w-full px-3 py-2 rounded-xl text-left font-semibold flex items-center gap-2 hover:bg-[#412D15]/25 hm-hover-surface cursor-pointer"
                                 >
                                   <Star
                                     size={13}
@@ -504,7 +504,7 @@ export default function TransactionsView({
                                     onEditTx(tx);
                                   }}
                                   title={hasArchivedAccount ? 'Restore the account before editing this transaction.' : undefined}
-                                  className="min-h-11 w-full rounded-xl px-3 py-2 text-left font-semibold flex items-center gap-2 hover:bg-[#412D15]/25 disabled:cursor-not-allowed disabled:opacity-50"
+                                  className="min-h-11 w-full rounded-xl px-3 py-2 text-left font-semibold flex items-center gap-2 hover:bg-[#412D15]/25 hm-hover-surface disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                   <Edit2 size={13} />
                                   <span>Edit Transaction</span>
@@ -514,7 +514,7 @@ export default function TransactionsView({
                                   <button
                                     type="button"
                                     onClick={() => handleOpenSplitModal(tx)}
-                                    className="w-full px-3 py-2 rounded-xl text-left font-semibold flex items-center gap-2 hover:bg-[#412D15]/25 cursor-pointer"
+                                    className="w-full px-3 py-2 rounded-xl text-left font-semibold flex items-center gap-2 hover:bg-[#412D15]/25 hm-hover-surface cursor-pointer"
                                   >
                                     <Users size={13} />
                                     <span>Split Transaction</span>
@@ -527,7 +527,7 @@ export default function TransactionsView({
                                     setOpenGearId(null);
                                     onCreateManualAlert(tx);
                                   }}
-                                  className="w-full px-3 py-2 rounded-xl text-left font-semibold flex items-center gap-2 hover:bg-[#412D15]/25 cursor-pointer"
+                                  className="w-full px-3 py-2 rounded-xl text-left font-semibold flex items-center gap-2 hover:bg-[#412D15]/25 hm-hover-surface cursor-pointer"
                                 >
                                   <BellPlus size={13} />
                                   <span>Set SMS/Mail Alert</span>

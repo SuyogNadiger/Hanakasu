@@ -12,7 +12,8 @@ export default function ProfileModal({
   onSaveProfileAndSettings,
   onExportJSON,
   onImportJSON,
-  onResetAll
+  onResetAll,
+  onClearTransactionsAndBalances
 }) {
   const [draftProfile, setDraftProfile] = useState(data.profile || {});
   const [draftSettings, setDraftSettings] = useState(data.settings || {});
@@ -33,6 +34,7 @@ export default function ProfileModal({
   const [resetCredential, setResetCredential] = useState('');
   const [resetOtp, setResetOtp] = useState(null);
   const [resetOtpInput, setResetOtpInput] = useState('');
+  const [resetMode, setResetMode] = useState('all');
 
   const triggerFloater = (type, message) => {
     setFloater({ type, message });
@@ -104,6 +106,15 @@ export default function ProfileModal({
   };
 
   const handleOpenResetDialog = () => {
+    setResetMode('all');
+    setResetCredential('');
+    setResetOtp(null);
+    setResetOtpInput('');
+    setResetDialogOpen(true);
+  };
+
+  const handleOpenPartialResetDialog = () => {
+    setResetMode('transactions');
     setResetCredential('');
     setResetOtp(null);
     setResetOtpInput('');
@@ -112,16 +123,19 @@ export default function ProfileModal({
 
   const handleSendResetOtp = async () => {
     if (!data.profile?.email || !data.profile?.emailVerified) {
-      triggerFloater('error', 'Verify an email address or set an app PIN before zeroing out data.');
+      triggerFloater('error', 'Verify an email address or set an app PIN before clearing data.');
       return;
     }
+    const actionDescription = resetMode === 'all'
+      ? 'permanently deleting all saved finance data'
+      : 'deleting transactions and zeroing account balances';
     const code = String(Math.floor(100000 + Math.random() * 900000));
     const delivery = await triggerWorkableAlert({
-      subject: 'Hanakasu Mantri — Data Reset Authorization Code',
-      message: 'Enter this one-time code in the app to authorize permanently deleting all saved finance data.',
+      subject: `Hanakasu Mantri — Data Clear Authorization Code`,
+      message: `Enter this one-time code in the app to authorize ${actionDescription}.`,
       profile: data.profile,
       theme,
-      badge: 'DATA RESET AUTHORIZATION',
+      badge: 'DATA CLEAR AUTHORIZATION',
       codeHighlight: code
     });
     if (!delivery.accepted) {
@@ -138,10 +152,16 @@ export default function ProfileModal({
       ? resetCredential === data.settings.pinCode
       : Boolean(resetOtp && resetOtpInput.trim() === resetOtp);
     if (!authorized) {
-      triggerFloater('error', pinIsSet ? 'Incorrect PIN. No data was deleted.' : 'Invalid OTP. No data was deleted.');
+      triggerFloater('error', pinIsSet ? 'Incorrect PIN. No data was changed.' : 'Invalid OTP. No data was changed.');
       return;
     }
-    onResetAll();
+    if (resetMode === 'all') {
+      onResetAll();
+      triggerFloater('success', 'All saved finance data was reset.');
+    } else {
+      onClearTransactionsAndBalances();
+      triggerFloater('success', 'Transactions cleared and account balances zeroed.');
+    }
     setResetDialogOpen(false);
     setResetCredential('');
     setResetOtp(null);
@@ -440,6 +460,13 @@ export default function ProfileModal({
           <div className="flex w-full flex-wrap items-center justify-between gap-2 border-t hm-border pt-4">
             <button
               type="button"
+              onClick={handleOpenPartialResetDialog}
+              className="px-3.5 py-2.5 rounded-xl border border-amber-500/40 text-amber-600 dark:text-amber-400 font-bold cursor-pointer hover:bg-amber-500/10"
+            >
+              Clear transactions & balances
+            </button>
+            <button
+              type="button"
               onClick={handleOpenResetDialog}
               className="px-3.5 py-2.5 rounded-xl border border-rose-500/40 text-rose-500 font-bold cursor-pointer hover:bg-rose-500/10"
             >
@@ -474,9 +501,13 @@ export default function ProfileModal({
           >
             <div>
               <p className="text-[10px] font-bold uppercase tracking-widest text-rose-500">Permanent action</p>
-              <h2 id="reset-dialog-title" className="mt-1 text-lg font-extrabold">Zero out all saved data?</h2>
+              <h2 id="reset-dialog-title" className="mt-1 text-lg font-extrabold">
+                {resetMode === 'all' ? 'Zero out all saved data?' : 'Clear transactions and account balances?'}
+              </h2>
               <p className="mt-2 text-xs hm-text-muted">
-                This removes your transactions, balances, goals, investments, alerts and settings from this device and syncs the reset.
+                {resetMode === 'all'
+                  ? 'This removes your transactions, balances, goals, investments, alerts and settings from this device and syncs the reset.'
+                  : 'This permanently deletes all ledger transactions and zeros cash, bank, and credit-card balances. Accounts, Autopay rules, SIPs and holdings, Goals and saved values, reserve settings, alerts, and profile settings are kept.'}
                 Export a backup first if you may need this data later.
               </p>
             </div>
@@ -526,7 +557,7 @@ export default function ProfileModal({
               </div>
             ) : (
               <p className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs font-semibold">
-                Set an app PIN or verify an email address in this profile before you can authorize a data reset.
+                Set an app PIN or verify an email address in this profile before you can authorize a data clear.
               </p>
             )}
 
@@ -544,7 +575,7 @@ export default function ProfileModal({
                 onClick={handleConfirmReset}
                 className="rounded-xl bg-rose-600 px-4 py-2.5 font-bold text-white disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
               >
-                Verify & Zero Out
+                {resetMode === 'all' ? 'Verify & Zero Out' : 'Verify & Clear'}
               </button>
             </div>
           </div>

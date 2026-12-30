@@ -205,7 +205,7 @@ export default function Sidebar({
                   className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
                     active
                       ? 'hm-btn-primary font-bold shadow-xs'
-                      : 'hm-text-muted hover:opacity-100 hover:bg-[#412D15]/20'
+                      : 'hm-text-muted hover:opacity-100 hover:bg-[#412D15]/20 hm-hover-surface'
                   }`}
                 >
                   <div className="flex items-center gap-3">
@@ -247,7 +247,7 @@ export default function Sidebar({
                     setActiveTab(item.id);
                     setMoreOpen(false);
                   }}
-                    className={`flex min-h-11 w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs font-semibold ${
+                  className={`flex min-h-11 w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs font-semibold ${
                     activeTab === item.id ? 'hm-btn-primary font-bold' : 'hm-text-muted'
                   }`}
                 >
@@ -275,7 +275,7 @@ export default function Sidebar({
                 type="button"
                 aria-current={active ? 'page' : undefined}
                 onClick={() => handlePrimaryTabClick(item.id)}
-                className={`relative flex min-h-11 min-w-0 flex-col items-center justify-center rounded-lg px-0.5 transition cursor-pointer ${
+                className={`relative flex min-h-11 min-w-0 w-full flex-col items-center justify-center rounded-lg px-0.5 transition cursor-pointer ${
                   active ? 'font-extrabold hm-text-primary' : 'hm-text-muted'
                 }`}
               >
@@ -292,7 +292,7 @@ export default function Sidebar({
             aria-haspopup="menu"
             aria-label={moreOpen ? 'Close more navigation options' : 'Open more navigation options'}
             onClick={() => setMoreOpen(open => !open)}
-            className={`flex min-h-11 min-w-0 flex-col items-center justify-center rounded-lg px-0.5 transition cursor-pointer ${
+            className={`flex min-h-11 min-w-0 w-full flex-col items-center justify-center rounded-lg px-0.5 transition cursor-pointer ${
               moreOpen || mobileMoreItems.some(item => item.id === activeTab)
                 ? 'font-extrabold hm-text-primary'
                 : 'hm-text-muted'

@@ -28,16 +28,16 @@
 
 /* STRICT OPPOSITE CONTRAST THEME SYSTEM */
 .theme-dark {
-  --bg-canvas: #000000;
-  --bg-surface: #1f150c;
-  --bg-elevated: #2b1d11;
-  --bg-input: #0b0704;
-  --border-color: #412d15;
-  --border-focus: #e1dcc9;
-  --text-primary: #e1dcc9;
-  --text-secondary: #b5ac96;
-  --btn-bg: #e1dcc9;
-  --btn-text: #000000;
+  --bg-canvas: #100d14;
+  --bg-surface: #1a1620;
+  --bg-elevated: #27212f;
+  --bg-input: #15111a;
+  --border-color: #3b3245;
+  --border-focus: #d3a6ff;
+  --text-primary: #f3edf8;
+  --text-secondary: #b7aabd;
+  --btn-bg: #c99af3;
+  --btn-text: #24152f;
   color-scheme: dark;
   background-color: var(--bg-canvas);
   color: var(--text-primary);
@@ -113,6 +113,12 @@ select.hm-input {
   box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.1);
 }
 
+.theme-dark .hm-input:focus {
+  box-shadow:
+    0 0 0 3px rgba(201, 154, 243, 0.2),
+    inset 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+
 .hm-input::placeholder {
   color: var(--text-secondary);
   opacity: 0.55;
@@ -151,6 +157,11 @@ input[type="month"]::-webkit-calendar-picker-indicator:hover {
   background-color: rgba(225, 220, 201, 0.12);
 }
 
+.theme-dark input[type="date"]::-webkit-calendar-picker-indicator:hover,
+.theme-dark input[type="month"]::-webkit-calendar-picker-indicator:hover {
+  background-color: rgba(201, 154, 243, 0.14);
+}
+
 /* Custom Select Dropdown Chevron */
 select.hm-input {
   appearance: none;
@@ -172,6 +183,14 @@ select.hm-input {
 
 .hm-border {
   border-color: var(--border-color);
+}
+
+.hm-hover-surface {
+  transition: background-color 0.18s ease;
+}
+
+.theme-dark .hm-hover-surface:hover {
+  background-color: var(--bg-elevated);
 }
 
 .hm-text-muted {

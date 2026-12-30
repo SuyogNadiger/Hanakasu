@@ -49,6 +49,7 @@ export default function AutopayAlertsView({
   onAddManualAlert,
   onDeleteManualAlert,
   onDispatchAlert,
+  onClearEmailRequestLogs,
 }) {
   // Point 1: Create New Fixed Auto-Deducting Rule State
   const [title, setTitle] = useState("");
@@ -59,10 +60,11 @@ export default function AutopayAlertsView({
   const [intervalDays, setIntervalDays] = useState("");
   const [deductDate, setDeductDate] = useState(getTodayISO());
   const [linkedInvestmentId, setLinkedInvestmentId] = useState("");
-  const [rulesOpen, setRulesOpen] = useState(
+  const [ruleFormOpen, setRuleFormOpen] = useState(
     () => !window.matchMedia("(max-width: 639px)").matches,
   );
   const [accountId, setAccountId] = useState("");
+  const [manualRemindersOpen, setManualRemindersOpen] = useState(false);
 
   // Point 2: Full Edit State for Any Existing Rule via Pencil Icon
   const [editingRuleId, setEditingRuleId] = useState(null);
@@ -103,6 +105,9 @@ export default function AutopayAlertsView({
   const activeInvestments = (data.investments || []).filter(
     (investment) => !investment.isArchived,
   );
+  const scheduledRules = data.autopayRules || [];
+  const manualAlerts = data.manualAlerts || [];
+  const alertLogs = data.alertLogs || [];
 
   return (
     <div className="space-y-8 sm:space-y-10">
@@ -210,21 +215,22 @@ export default function AutopayAlertsView({
         <div className="flex items-center gap-2">
           <CalendarClock size={17} />
           <h2 className="text-sm font-extrabold uppercase tracking-wider">
-            Scheduled Ledger Entries (SIPs, EMIs, Insurance & Subscriptions)
+            Scheduled Ledger Entries ({scheduledRules.length})
           </h2>
           <button
             type="button"
-            onClick={() => setRulesOpen((open) => !open)}
-            aria-expanded={rulesOpen}
-            className="ml-auto flex items-center gap-1 rounded-lg border hm-border px-2.5 py-1.5 text-[11px] font-bold sm:hidden"
+            onClick={() => setRuleFormOpen((open) => !open)}
+            aria-expanded={ruleFormOpen}
+            aria-label={ruleFormOpen ? "Hide scheduled-entry form" : "Add a scheduled entry"}
+            className="ml-auto flex min-h-11 items-center gap-1 rounded-lg border hm-border px-3 py-1.5 text-[11px] font-bold sm:hidden"
           >
-            {rulesOpen ? "Hide" : "Show"}
-            {rulesOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            {ruleFormOpen ? "Hide form" : "Add rule"}
+            {ruleFormOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
           </button>
         </div>
 
         {/* Point 1: Creation Form with Monthly/Quarterly/Half Yearly/Yearly + Particular Deduction Date */}
-        <div className={rulesOpen ? "space-y-4" : "hidden space-y-4 sm:block"}>
+        <div className={ruleFormOpen ? "space-y-4" : "hidden space-y-4 sm:block"}>
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -414,10 +420,18 @@ export default function AutopayAlertsView({
             <Plus size={14} /> Add Rule
           </button>
         </form>
+          </div>
 
         {/* Point 2: Created Rules List with Full Pencil Edit for ALL Data */}
-        <div className="divide-y hm-border border-y text-xs overflow-x-auto">
-          {(data.autopayRules || []).map((rule) => {
+          <div
+            aria-label="All scheduled ledger entries"
+            className="divide-y hm-border border-y text-xs overflow-x-auto"
+          >
+            {scheduledRules.length === 0 ? (
+              <p className="py-6 text-center hm-text-muted">
+                No scheduled entries yet. Add a rule above to keep every SIP, bill, and subscription listed here.
+              </p>
+            ) : scheduledRules.map((rule) => {
             const isEditing = editingRuleId === rule.id;
             const missingSipHolding =
               rule.category === "SIP" &&
@@ -761,8 +775,9 @@ export default function AutopayAlertsView({
 
                       <button
                         type="button"
+                        aria-label={`Delete ${rule.title} rule`}
                         onClick={() => onDeleteAutopay(rule.id)}
-                        className="p-1.5 hm-text-muted hover:text-rose-500 cursor-pointer"
+                        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg hm-text-muted hover:text-rose-500 cursor-pointer"
                       >
                         <Trash2 size={14} />
                       </button>
@@ -773,16 +788,28 @@ export default function AutopayAlertsView({
             );
           })}
         </div>
-        </div>
       </section>
 
       {/* 2. MANUAL TRANSACTION REMINDERS & EMAIL LOG */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-8">
         <div className="lg:col-span-6 space-y-4 text-xs">
-          <h2 className="text-sm font-extrabold uppercase tracking-wider flex items-center gap-2">
-            <BellRing size={15} /> Manual Transaction Reminders
-          </h2>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-sm font-extrabold uppercase tracking-wider flex items-center gap-2">
+              <BellRing size={15} /> Manual Transaction Reminders ({manualAlerts.length})
+            </h2>
+            <button
+              type="button"
+              onClick={() => setManualRemindersOpen((open) => !open)}
+              aria-expanded={manualRemindersOpen}
+              className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg border hm-border px-3 py-1.5 text-[11px] font-bold"
+            >
+              {manualRemindersOpen ? "Hide" : "Show"}
+              {manualRemindersOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            </button>
+          </div>
 
+          {manualRemindersOpen && (
+            <div className="space-y-4">
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -828,7 +855,11 @@ export default function AutopayAlertsView({
           </form>
 
           <div className="divide-y hm-border border-t">
-            {(data.manualAlerts || []).map((ma) => (
+            {manualAlerts.length === 0 ? (
+              <p className="py-6 text-center hm-text-muted">
+                No manual reminders yet.
+              </p>
+            ) : manualAlerts.map((ma) => (
               <div
                 key={ma.id}
                 className="py-3 flex items-center justify-between gap-2"
@@ -862,33 +893,50 @@ export default function AutopayAlertsView({
               </div>
             ))}
           </div>
+            </div>
+          )}
         </div>
 
         <div className="lg:col-span-6 space-y-4 text-xs">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col gap-2 border-b hm-border pb-3 sm:flex-row sm:items-center sm:justify-between">
             <h2 className="text-sm font-extrabold uppercase tracking-wider flex items-center gap-2">
-              <Mail size={15} /> Email Request Log
+              <Mail size={15} /> Email Request Log ({alertLogs.length})
             </h2>
-            <button
-              onClick={() =>
-                onDispatchAlert(
-                  `Executive Portfolio Summary: Selected Banks ${formatINR(finState.selectedBankBalance)}, Net Worth ${formatINR(finState.netWorth)}.`,
-                  "PORTFOLIO STATEMENT",
-                )
-              }
-              className="px-3.5 py-1.5 rounded-lg border hm-elevated hm-border font-bold flex items-center gap-1.5 cursor-pointer"
-            >
-              <Mail size={12} /> Email Portfolio Summary
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  onDispatchAlert(
+                    `Executive Portfolio Summary: Selected Banks ${formatINR(finState.selectedBankBalance)}, Net Worth ${formatINR(finState.netWorth)}.`,
+                    "PORTFOLIO STATEMENT",
+                  )
+                }
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border hm-elevated hm-border px-3.5 py-1.5 font-bold cursor-pointer"
+              >
+                <Mail size={12} /> Email Portfolio Summary
+              </button>
+              <button
+                type="button"
+                disabled={!alertLogs.length}
+                aria-label="Delete all email request logs"
+                onClick={() => {
+                  if (!window.confirm(`Delete all ${alertLogs.length} email request logs? This cannot be undone.`)) return;
+                  onClearEmailRequestLogs();
+                }}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-rose-500/40 px-3.5 py-1.5 font-bold text-rose-500 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Trash2 size={12} /> Clear all logs
+              </button>
+            </div>
           </div>
 
           <div className="divide-y hm-border border-y max-h-64 overflow-y-auto">
-            {(data.alertLogs || []).length === 0 ? (
+            {alertLogs.length === 0 ? (
               <p className="py-8 text-center hm-text-muted">
                 No email requests recorded yet.
               </p>
             ) : (
-              data.alertLogs.map((log) => (
+              alertLogs.map((log) => (
                 <div key={log.id} className="py-2.5 space-y-0.5">
                   <div className="flex justify-between text-[10px] font-bold hm-text-muted">
                     <span>

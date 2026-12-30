@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Archive, Pencil, Check, Plus, RotateCcw, X } from 'lucide-react';
-import { formatINR } from '../engine/financeEngine';
+import { Archive, Pencil, Check, Plus, RotateCcw, X, Trash2 } from 'lucide-react';
+import { formatINR, getTodayISO } from '../engine/financeEngine';
 import { BrandLogo } from '../components/Sidebar';
 
 export default function ReportsView({
@@ -13,7 +13,8 @@ export default function ReportsView({
   onAddInvestment,
   onUpdateInvestment,
   onArchiveInvestment,
-  onRestoreInvestment
+  onRestoreInvestment,
+  onDeleteArchivedInvestment
 }) {
   const [reserveSettingsOpen, setReserveSettingsOpen] = useState(false);
   const [reserveDraft, setReserveDraft] = useState({
@@ -35,6 +36,9 @@ export default function ReportsView({
 
   const [newInvName, setNewInvName] = useState('');
   const [newInvType, setNewInvType] = useState('Mutual Fund (SIP)');
+  const [newSipAmount, setNewSipAmount] = useState('');
+  const [newSipDate, setNewSipDate] = useState(getTodayISO());
+  const [newSipAccountId, setNewSipAccountId] = useState('');
 
   const {
     netWorth,
@@ -57,6 +61,13 @@ export default function ReportsView({
       : reserveSourceId
         ? 'Unavailable source'
         : 'Not specified';
+  const fundingAccounts = computedAccounts.filter((account) => account.type !== 'credit');
+  const preferredSipAccount =
+    fundingAccounts.find((account) => Number(account.currentBalance) > 0) ||
+    fundingAccounts[0];
+  const selectedSipAccountId = fundingAccounts.some((account) => account.id === newSipAccountId)
+    ? newSipAccountId
+    : preferredSipAccount?.id || '';
   const reserveDraftSourceIsAvailable =
     reserveDraft.sourceAccountId === 'liquid_mf' ||
     bankAccounts.some((account) => account.id === reserveDraft.sourceAccountId);
@@ -376,7 +387,7 @@ export default function ReportsView({
                         <input
                           type="number"
                           min="1"
-                          max="28"
+                          max="31"
                           value={invDraft.sipDay || 1}
                           onChange={(e) =>
                             setInvDraft({ ...invDraft, sipDay: Number(e.target.value) })
@@ -436,16 +447,25 @@ export default function ReportsView({
                     <div>
                       <p className="text-sm font-bold">{investment.name}</p>
                       <p className="text-[11px] hm-text-muted">
-                        Ledger contributions are retained.
+                        Ledger contributions remain if this holding is deleted.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => onRestoreInvestment(investment.id)}
-                      className="min-h-11 rounded-xl border hm-border px-3 py-2 text-xs font-bold cursor-pointer"
-                    >
-                      <RotateCcw size={13} className="mr-1.5 inline" /> Restore
-                    </button>
+                    <div className="flex w-full flex-wrap justify-end gap-2 sm:w-auto">
+                      <button
+                        type="button"
+                        onClick={() => onRestoreInvestment(investment.id)}
+                        className="inline-flex min-h-11 items-center justify-center rounded-xl border hm-border px-3 py-2 text-xs font-bold cursor-pointer"
+                      >
+                        <RotateCcw size={13} className="mr-1.5" /> Restore
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteArchivedInvestment(investment.id)}
+                        className="inline-flex min-h-11 items-center justify-center rounded-xl border border-rose-500/40 px-3 py-2 text-xs font-bold text-rose-500 cursor-pointer"
+                      >
+                        <Trash2 size={13} className="mr-1.5" /> Delete permanently
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -456,22 +476,41 @@ export default function ReportsView({
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              const isSip = newInvType === 'Mutual Fund (SIP)';
               if (!newInvName.trim()) return;
+              if (
+                isSip &&
+                (!Number.isFinite(Number(newSipAmount)) ||
+                  Number(newSipAmount) <= 0 ||
+                  !newSipDate ||
+                  !selectedSipAccountId)
+              ) return;
               onAddInvestment({
                 id: 'inv_' + Date.now(),
                 name: newInvName.trim(),
                 brand: newInvName.toLowerCase(),
                 type: newInvType,
                 investedAmount: 0,
-                sipAmount: 0,
-                sipDay: 1
+                currentValue: 0,
+                investmentMode: isSip ? 'SIP (Monthly)' : 'One-time Lumpsum',
+                sipAmount: isSip ? Number(newSipAmount) : 0,
+                sipDay: isSip ? Number(newSipDate.split('-')[2]) : 1,
+                ...(isSip
+                  ? {
+                      accountId: selectedSipAccountId,
+                      sipStartDate: newSipDate
+                    }
+                  : {})
               });
               setNewInvName('');
+              setNewSipAmount('');
+              setNewSipDate(getTodayISO());
             }}
-            className="grid grid-cols-1 gap-2 pt-1 text-xs sm:grid-cols-[minmax(0,1fr)_auto_auto]"
+            className="grid grid-cols-1 gap-2 pt-1 text-xs sm:grid-cols-2"
           >
             <input
               type="text"
+              required
               placeholder="Add Fund or Stock..."
               aria-label="Holding name"
               value={newInvName}
@@ -487,13 +526,66 @@ export default function ReportsView({
               <option value="Mutual Fund (SIP)">Mutual Fund</option>
               <option value="Gold ETF / Equity">Stocks / Gold</option>
             </select>
+            {newInvType === 'Mutual Fund (SIP)' && (
+              <>
+                <label className="hm-text-muted">
+                  Monthly SIP amount
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    required
+                    value={newSipAmount}
+                    onChange={(event) => setNewSipAmount(event.target.value)}
+                    className="hm-input mt-1 min-h-11 w-full rounded-xl px-3 py-2 font-mono-num"
+                  />
+                </label>
+                <label className="hm-text-muted">
+                  First SIP date
+                  <input
+                    type="date"
+                    required
+                    value={newSipDate}
+                    onChange={(event) => setNewSipDate(event.target.value)}
+                    className="hm-input mt-1 min-h-11 w-full rounded-xl px-3 py-2"
+                  />
+                </label>
+                <label className="hm-text-muted">
+                  Deduct from
+                  <select
+                    required
+                    value={selectedSipAccountId}
+                    onChange={(event) => setNewSipAccountId(event.target.value)}
+                    className="hm-input mt-1 min-h-11 w-full rounded-xl px-3 py-2"
+                  >
+                    <option value="" disabled>Select a cash or bank account</option>
+                    {fundingAccounts.map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.name} · {formatINR(account.currentBalance)}
+                      </option>
+                    ))}
+                  </select>
+                  {!fundingAccounts.length && (
+                    <span className="mt-1 block text-rose-500">
+                      Add an active cash or bank account before setting up a SIP.
+                    </span>
+                  )}
+                </label>
+              </>
+            )}
             <button
               type="submit"
-              className="min-h-11 justify-center rounded-xl hm-btn-primary px-4 py-2 font-extrabold flex items-center gap-1 cursor-pointer"
+              disabled={newInvType === 'Mutual Fund (SIP)' && !selectedSipAccountId}
+              className="min-h-11 justify-center rounded-xl hm-btn-primary px-4 py-2 font-extrabold flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Plus size={14} /> Add
             </button>
           </form>
+          {newInvType === 'Mutual Fund (SIP)' && (
+            <p className="text-[11px] hm-text-muted">
+              Adding a SIP also creates its linked monthly Autopay ledger rule. It records entries here; it does not debit your bank.
+            </p>
+          )}
         </div>
 
         {/* Right 5 Cols: All Banks, Cash & Cards Directory */}

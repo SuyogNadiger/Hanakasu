@@ -19,6 +19,7 @@ import {
   getCreditCardBalanceAfterTransactionChange,
   formatDateDisplay,
   formatINR,
+  parseLocalDateISO,
   triggerWorkableAlert,
 } from "./engine/financeEngine";
 import {
@@ -49,6 +50,7 @@ import {
 
 const STORAGE_KEY = "hanakasu_manntri_v4";
 const LEGACY_OWNER_UID_KEY = `${STORAGE_KEY}_legacy_owner_uid`;
+const APP_UNLOCK_IDLE_TIMEOUT_MS = 2 * 60 * 60 * 1000;
 const APP_TABS = new Set([
   "overview",
   "transactions",
@@ -59,6 +61,21 @@ const APP_TABS = new Set([
   "autopay",
   "profile",
 ]);
+
+function getAppActivityStorageKey(uid) {
+  return `${STORAGE_KEY}:unlock-activity:${uid}`;
+}
+
+function hasRecentAppActivity(uid) {
+  const lastActivity = Number(
+    localStorage.getItem(getAppActivityStorageKey(uid)),
+  );
+  return (
+    Number.isFinite(lastActivity) &&
+    lastActivity > 0 &&
+    Date.now() - lastActivity < APP_UNLOCK_IDLE_TIMEOUT_MS
+  );
+}
 
 function getTabFromHash() {
   const tab = window.location.hash.slice(1);
@@ -231,11 +248,23 @@ export default function App({ user, onSignOut }) {
   const undoTimerRef = useRef(null);
   const toastTimerRef = useRef(null);
 
-  const [unlocked, setUnlocked] = useState(() => !data.settings?.pinCode);
+  const [unlocked, setUnlocked] = useState(
+    () => !data.settings?.pinCode || hasRecentAppActivity(user.uid),
+  );
   const [pinInput, setPinInput] = useState("");
   const [biometricError, setBiometricError] = useState("");
   const [biometricBusy, setBiometricBusy] = useState(false);
   const biometricPromptedRef = useRef(false);
+
+  const markAppUnlocked = useCallback(() => {
+    if (data.settings.pinCode) {
+      localStorage.setItem(
+        getAppActivityStorageKey(user.uid),
+        String(Date.now()),
+      );
+    }
+    setUnlocked(true);
+  }, [data.settings.pinCode, user.uid]);
 
   const handleBiometricUnlock = useCallback(async () => {
     setBiometricError("");
@@ -245,7 +274,7 @@ export default function App({ user, onSignOut }) {
         data.settings.biometricCredentialId,
       );
       if (authenticated) {
-        setUnlocked(true);
+        markAppUnlocked();
       } else {
         setBiometricError("Biometric verification did not match this device.");
       }
@@ -254,11 +283,14 @@ export default function App({ user, onSignOut }) {
     } finally {
       setBiometricBusy(false);
     }
-  }, [data.settings.biometricCredentialId]);
+  }, [data.settings.biometricCredentialId, markAppUnlocked]);
 
   useEffect(() => {
+    if (unlocked) {
+      biometricPromptedRef.current = false;
+      return;
+    }
     if (
-      unlocked ||
       !data.settings?.pinCode ||
       !data.settings?.biometricEnabled ||
       !data.settings?.biometricCredentialId ||
@@ -273,6 +305,65 @@ export default function App({ user, onSignOut }) {
     handleBiometricUnlock,
     unlocked,
   ]);
+
+  useEffect(() => {
+    if (!dataReady || !data.settings?.pinCode || !unlocked) return undefined;
+
+    const activityKey = getAppActivityStorageKey(user.uid);
+    let lastSavedActivity = Date.now();
+    localStorage.setItem(activityKey, String(lastSavedActivity));
+    const recordActivity = () => {
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      const lastActivity = Number(localStorage.getItem(activityKey));
+      if (
+        Number.isFinite(lastActivity) &&
+        lastActivity > 0 &&
+        now - lastActivity >= APP_UNLOCK_IDLE_TIMEOUT_MS
+      ) {
+        localStorage.removeItem(activityKey);
+        setUnlocked(false);
+        setPinInput("");
+        return;
+      }
+      if (now - lastSavedActivity >= 30_000 || lastSavedActivity <= 0) {
+        localStorage.setItem(activityKey, String(now));
+        lastSavedActivity = now;
+      }
+    };
+    const checkIdleTimeout = () => {
+      const lastActivity = Number(localStorage.getItem(activityKey));
+      if (
+        !Number.isFinite(lastActivity) ||
+        lastActivity <= 0 ||
+        Date.now() - lastActivity >= APP_UNLOCK_IDLE_TIMEOUT_MS
+      ) {
+        localStorage.removeItem(activityKey);
+        setUnlocked(false);
+        setPinInput("");
+      }
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        checkIdleTimeout();
+        if (unlocked) recordActivity();
+      }
+    };
+
+    recordActivity();
+    const idleTimer = window.setInterval(checkIdleTimeout, 30_000);
+    window.addEventListener("pointerdown", recordActivity, { passive: true });
+    window.addEventListener("keydown", recordActivity);
+    window.addEventListener("touchstart", recordActivity, { passive: true });
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.clearInterval(idleTimer);
+      window.removeEventListener("pointerdown", recordActivity);
+      window.removeEventListener("keydown", recordActivity);
+      window.removeEventListener("touchstart", recordActivity);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [data.settings?.pinCode, dataReady, unlocked, user.uid]);
 
   const navigateToTab = useCallback((tab) => {
     if (!APP_TABS.has(tab) || tab === activeTab) return;
@@ -413,7 +504,7 @@ export default function App({ user, onSignOut }) {
           if (remoteData) {
             cloudRevisionRef.current = remoteRevision;
             if (remoteData.settings?.pinCode && !localData.settings?.pinCode) {
-              setUnlocked(false);
+              setUnlocked(hasRecentAppActivity(user.uid));
             }
             setDataReady(true);
             const claimedBy = localStorage.getItem(LEGACY_OWNER_UID_KEY);
@@ -508,7 +599,7 @@ export default function App({ user, onSignOut }) {
             remoteData.settings?.pinCode &&
             !dataRef.current.settings?.pinCode
           ) {
-            setUnlocked(false);
+            setUnlocked(hasRecentAppActivity(user.uid));
           }
           lastWrittenDataRef.current = remoteSerialized;
           dataRef.current = remoteData;
@@ -1087,6 +1178,36 @@ export default function App({ user, onSignOut }) {
     showConfirmation("Account restored to current balances.");
   };
 
+  const handleDeleteArchivedAccount = (accountId) => {
+    const account = data.accounts.find((item) => item.id === accountId);
+    if (!account?.isArchived) {
+      alert("Only archived accounts can be permanently deleted.");
+      return;
+    }
+    if (
+      data.settings.primaryAccountId === accountId ||
+      data.emergencyReserve?.sourceAccountId === accountId ||
+      (data.autopayRules || []).some((rule) => rule.accountId === accountId) ||
+      (data.accounts || []).some(
+        (item) =>
+          item.type === "credit" &&
+          !item.isArchived &&
+          item.paymentSourceAccountId === accountId,
+      )
+    ) {
+      alert("Update the account's primary, reserve, Autopay, or card-payment links before deleting it.");
+      return;
+    }
+    if (!window.confirm(
+      `Permanently delete ${account.name}? Ledger transactions will remain, but this account label cannot be restored.`,
+    )) return;
+    updateLocalData((prev) => ({
+      ...prev,
+      accounts: prev.accounts.filter((item) => item.id !== accountId),
+    }));
+    showConfirmation("Archived account deleted. Its ledger transactions were retained.");
+  };
+
   const handleExecuteAutopay = (rule) => {
     if (!rule.amount || rule.amount <= 0) {
       alert("Click the pencil icon to set an amount greater than ₹0 first.");
@@ -1277,6 +1398,7 @@ export default function App({ user, onSignOut }) {
     }
     try {
       await onSignOut();
+      localStorage.removeItem(getAppActivityStorageKey(user.uid));
     } catch (error) {
       setSyncError(error.message || "Unable to sign out.");
     }
@@ -1567,22 +1689,6 @@ export default function App({ user, onSignOut }) {
                   settings: { ...prev.settings, monthlySpendLimit: newLimit },
                 }))
               }
-              onToggleSavedInstrument={(instrumentId) =>
-                updateLocalData((prev) => {
-                  const excluded = new Set(
-                    prev.settings.homeSavingsExcludedInstrumentIds || [],
-                  );
-                  if (excluded.has(instrumentId)) excluded.delete(instrumentId);
-                  else excluded.add(instrumentId);
-                  return {
-                    ...prev,
-                    settings: {
-                      ...prev.settings,
-                      homeSavingsExcludedInstrumentIds: [...excluded],
-                    },
-                  };
-                })
-              }
               onNavigate={navigateToTab}
             />
           )}
@@ -1651,6 +1757,7 @@ export default function App({ user, onSignOut }) {
               }
               onArchiveAccount={handleArchiveAccount}
               onRestoreAccount={handleRestoreAccount}
+              onDeleteArchivedAccount={handleDeleteArchivedAccount}
               getAccountArchiveBlockReason={getAccountArchiveBlockReason}
             />
           )}
@@ -1742,6 +1849,21 @@ export default function App({ user, onSignOut }) {
                 }));
                 showConfirmation("Goal restored to net worth.");
               }}
+              onDeleteArchivedGoal={(id) => {
+                const goal = data.goals.find((item) => item.id === id);
+                if (!goal?.isArchived) {
+                  alert("Only archived goals can be permanently deleted.");
+                  return;
+                }
+                if (!window.confirm(
+                  `Permanently delete ${goal.name}? Its ledger contributions will remain, but the goal and its saved total cannot be restored.`,
+                )) return;
+                updateLocalData((prev) => ({
+                  ...prev,
+                  goals: prev.goals.filter((item) => item.id !== id),
+                }));
+                showConfirmation("Archived goal deleted. Its ledger contributions were retained.");
+              }}
             />
           )}
 
@@ -1753,17 +1875,72 @@ export default function App({ user, onSignOut }) {
               onAlterBalance={handleAlterBalance}
               onUpdateEmergencyReserve={handleUpdateEmergencyReserve}
               onWithdrawEmergencyReserve={handleWithdrawEmergencyReserve}
-              onAddInvestment={(inv) =>
+              onAddInvestment={(inv) => {
+                const investment = { ...inv };
+                const sipStartDate = investment.sipStartDate;
+                delete investment.sipStartDate;
+                const isSip = investment.type === "Mutual Fund (SIP)";
+                const sipDay = Number(sipStartDate?.split("-")[2]);
+                const sipAmount = Number(investment.sipAmount);
+                const fundingAccount = data.accounts.find(
+                  (account) =>
+                    account.id === investment.accountId &&
+                    account.type !== "credit" &&
+                    !account.isArchived,
+                );
+                if (
+                  isSip &&
+                  (!Number.isFinite(sipAmount) ||
+                    sipAmount <= 0 ||
+                    !parseLocalDateISO(sipStartDate) ||
+                    !fundingAccount ||
+                    !Number.isInteger(sipDay) ||
+                    sipDay < 1 ||
+                    sipDay > 31)
+                ) {
+                  alert("Choose an active cash or bank account and a valid first SIP date.");
+                  return;
+                }
+                const autopayRule = isSip
+                  ? {
+                      id: `auto_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+                      title: `SIP: ${investment.name}`,
+                      category: "SIP",
+                      amount: sipAmount,
+                      frequency: "Monthly",
+                      deductDate: sipStartDate,
+                      deductDay: sipDay,
+                      accountId: fundingAccount.id,
+                      linkedInvestmentId: investment.id,
+                    }
+                  : null;
                 updateLocalData((prev) => ({
                   ...prev,
-                  investments: [...prev.investments, inv],
-                }))
-              }
+                  investments: [...prev.investments, investment],
+                  ...(autopayRule
+                    ? { autopayRules: [...(prev.autopayRules || []), autopayRule] }
+                    : {}),
+                }));
+                showConfirmation(
+                  isSip
+                    ? "SIP added and linked to a monthly Autopay rule."
+                    : "Holding added.",
+                );
+              }}
               onUpdateInvestment={(id, chg) =>
                 updateLocalData((prev) => ({
                   ...prev,
                   investments: prev.investments.map((i) =>
                     i.id === id ? { ...i, ...chg } : i,
+                  ),
+                  autopayRules: (prev.autopayRules || []).map((rule) =>
+                    rule.linkedInvestmentId === id
+                      ? {
+                          ...rule,
+                          amount: Number(chg.sipAmount ?? rule.amount) || 0,
+                          deductDay: Number(chg.sipDay ?? rule.deductDay) || 1,
+                        }
+                      : rule,
                   ),
                 }))
               }
@@ -1796,6 +1973,28 @@ export default function App({ user, onSignOut }) {
                   ),
                 }));
                 showConfirmation("Holding restored to Wealth totals.");
+              }}
+              onDeleteArchivedInvestment={(id) => {
+                const investment = data.investments.find((item) => item.id === id);
+                if (!investment?.isArchived) {
+                  alert("Only archived holdings can be permanently deleted.");
+                  return;
+                }
+                const linkedRule = (data.autopayRules || []).find(
+                  (rule) => rule.linkedInvestmentId === id,
+                );
+                if (linkedRule) {
+                  alert(`Update or remove the linked Autopay rule “${linkedRule.title}” before deleting this holding.`);
+                  return;
+                }
+                if (!window.confirm(
+                  `Permanently delete ${investment.name}? Ledger contributions will remain, but the holding and its totals cannot be restored.`,
+                )) return;
+                updateLocalData((prev) => ({
+                  ...prev,
+                  investments: prev.investments.filter((item) => item.id !== id),
+                }));
+                showConfirmation("Archived holding deleted. Its ledger contributions were retained.");
               }}
             />
           )}
@@ -1919,6 +2118,10 @@ export default function App({ user, onSignOut }) {
                 }))
               }
               onDispatchAlert={dispatchAlert}
+              onClearEmailRequestLogs={() => {
+                updateLocalData((prev) => ({ ...prev, alertLogs: [] }));
+                showConfirmation("All email request logs were deleted.");
+              }}
             />
           )}
 
@@ -1960,6 +2163,16 @@ export default function App({ user, onSignOut }) {
                 reader.readAsText(file);
               }}
               onResetAll={() => updateLocalData(createDefaultUserData(user))}
+              onClearTransactionsAndBalances={() => {
+                updateLocalData((prev) => ({
+                  ...prev,
+                  transactions: [],
+                  accounts: (prev.accounts || []).map((account) => ({
+                    ...account,
+                    openingBalance: 0,
+                  })),
+                }));
+              }}
             />
           )}
         </main>

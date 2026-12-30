@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   Archive, Plus, Pencil, AlertTriangle, Settings, ChevronDown, ChevronUp,
-  TrendingUp, Bell
+  TrendingUp, Bell, Trash2
 } from 'lucide-react';
 import { formatDateDisplay, formatINR, parseLocalDateISO } from '../engine/financeEngine';
 import CalendarDatePicker from '../components/CalendarDatePicker';
@@ -15,6 +15,7 @@ export default function GoalsView({
   onContributeGoal,
   onArchiveGoal,
   onRestoreGoal,
+  onDeleteArchivedGoal,
   onDispatchAlert
 }) {
   const [name, setName] = useState('');
@@ -405,16 +406,25 @@ export default function GoalsView({
                 <div>
                   <p className="text-sm font-bold">{goal.name}</p>
                   <p className="text-[11px] hm-text-muted">
-                    Saved {formatINR(goal.savedAmount, hideBalances)} · contributions remain in the ledger.
+                    Saved {formatINR(goal.savedAmount, hideBalances)} · ledger contributions remain if this goal is deleted.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onRestoreGoal(goal.id)}
-                  className="min-h-11 rounded-xl border hm-border px-3 py-2 text-xs font-bold cursor-pointer"
-                >
-                  Restore goal
-                </button>
+                <div className="flex w-full flex-wrap justify-end gap-2 sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={() => onRestoreGoal(goal.id)}
+                    className="inline-flex min-h-11 items-center justify-center rounded-xl border hm-border px-3 py-2 text-xs font-bold cursor-pointer"
+                  >
+                    Restore goal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteArchivedGoal(goal.id)}
+                    className="inline-flex min-h-11 items-center justify-center rounded-xl border border-rose-500/40 px-3 py-2 text-xs font-bold text-rose-500 cursor-pointer"
+                  >
+                    <Trash2 size={13} className="mr-1.5" /> Delete permanently
+                  </button>
+                </div>
               </div>
             ))}
           </div>

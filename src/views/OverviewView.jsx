@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   SlidersHorizontal, Check, ArrowUpRight, Star,
-  Eye, EyeOff, Lock, X, Pencil, AlertTriangle
+  Pencil, AlertTriangle
 } from 'lucide-react';
 import { formatDateDisplay, formatINR } from '../engine/financeEngine';
 import { BrandLogo } from '../components/Sidebar';
@@ -11,18 +11,10 @@ export default function OverviewView({
   data,
   hideBalances,
   onToggleBankInTotal,
-  onToggleSavedInstrument,
   onUpdateSpendLimit,
   onNavigate
 }) {
   const [showBankPicker, setShowBankPicker] = useState(false);
-  const [showSavedInstrumentPicker, setShowSavedInstrumentPicker] = useState(false);
-
-  // Point 6: Total Saved is hidden by default; if no PIN is set, clicking Eye reveals it directly!
-  const [isSavedUnlocked, setIsSavedUnlocked] = useState(false);
-  const [showSavedPinModal, setShowSavedPinModal] = useState(false);
-  const [pinAttempt, setPinAttempt] = useState('');
-  const [pinError, setPinError] = useState('');
 
   // Point 5: Inline Monthly Spend Limit (Budget) Editor
   const [editingLimit, setEditingLimit] = useState(false);
@@ -38,79 +30,6 @@ export default function OverviewView({
     isOverBudgetLimit,
     cashFlowSeries
   } = finState;
-
-  const configuredPin = data?.settings?.pinCode || '';
-  const savedInstrumentOptions = [
-    ...(finState.computedAccounts || [])
-      .filter(account => account.type !== 'credit')
-      .map(account => ({
-        id: `account:${account.id}`,
-        name: account.name,
-        balance: account.currentBalance,
-        group: account.type === 'cash' ? 'Cash' : 'Bank',
-      })),
-    {
-      id: 'liquid-fund',
-      name: 'Liquid fund (available)',
-      balance: finState.liquidMfBalance,
-      group: 'Wealth',
-    },
-    {
-      id: 'emergency-reserve',
-      name: `${data.emergencyReserve?.name || 'Emergency Reserve'} (locked)`,
-      balance: finState.emergencyReserveBalance,
-      group: 'Wealth',
-    },
-    ...(data.investments || []).filter(investment => !investment.isArchived).map(investment => ({
-      id: `investment:${investment.id}`,
-      name: investment.name || 'Investment',
-      balance: Number(investment.currentValue ?? investment.investedAmount) || 0,
-      group: 'Wealth',
-    })),
-    ...(data.goals || []).filter(goal => !goal.isArchived).map(goal => ({
-      id: `goal:${goal.id}`,
-      name: goal.name || 'Savings goal',
-      balance: Number(goal.savedAmount) || 0,
-      group: 'Wealth',
-    })),
-  ];
-  const excludedSavedInstruments = new Set(
-    data.settings?.homeSavingsExcludedInstrumentIds || [],
-  );
-  const selectedSavedInstruments = savedInstrumentOptions.filter(
-    instrument => !excludedSavedInstruments.has(instrument.id),
-  );
-  const totalSaved = selectedSavedInstruments.reduce(
-    (sum, instrument) => sum + (Number(instrument.balance) || 0),
-    0,
-  );
-
-  const handleToggleSavedVisibility = () => {
-    if (isSavedUnlocked) {
-      setIsSavedUnlocked(false);
-      return;
-    }
-    // Point 6: If PIN is not set at all, show Total Saved directly without forcing PIN setup
-    if (!configuredPin) {
-      setIsSavedUnlocked(true);
-      return;
-    }
-    setPinAttempt('');
-    setPinError('');
-    setShowSavedPinModal(true);
-  };
-
-  const handleVerifySavedPin = (e) => {
-    e.preventDefault();
-    if (pinAttempt === configuredPin) {
-      setIsSavedUnlocked(true);
-      setShowSavedPinModal(false);
-      setPinAttempt('');
-      setPinError('');
-    } else {
-      setPinError('Incorrect PIN. Try again.');
-    }
-  };
 
   const maxBarValue = Math.max(
     5000,
@@ -209,7 +128,7 @@ export default function OverviewView({
             )}
           </div>
 
-          <div className="lg:col-span-7 grid grid-cols-3 divide-x hm-border border-t lg:border-t-0 pt-5 lg:pt-0">
+          <div className="lg:col-span-7 grid grid-cols-2 divide-x hm-border border-t lg:border-t-0 pt-5 lg:pt-0">
             <div className="pr-4">
               <span className="text-[10px] font-bold uppercase tracking-widest hm-text-muted block">
                 Total Income
@@ -278,92 +197,6 @@ export default function OverviewView({
               )}
             </div>
 
-            {/* Total spendable liquid savings, revealed only after the existing PIN check. */}
-            <div className="pl-4 relative">
-              <div className="flex items-center justify-between gap-1">
-                <span className="text-[10px] font-bold uppercase tracking-widest hm-text-muted">
-                  Total Saved
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShowSavedInstrumentPicker(!showSavedInstrumentPicker)}
-                  title="Choose which instruments are included"
-                  aria-label="Choose instruments included in Total Saved"
-                  className="p-1 rounded-lg border hm-elevated hm-border hm-text-muted hover:opacity-100 cursor-pointer"
-                >
-                  <SlidersHorizontal size={12} />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleToggleSavedVisibility}
-                  title={isSavedUnlocked ? 'Hide Total Saved' : 'View Total Saved'}
-                  aria-label={isSavedUnlocked ? 'Hide Total Saved' : 'View Total Saved'}
-                  className="p-1 rounded-lg border hm-elevated hm-border hm-text-muted hover:opacity-100 cursor-pointer"
-                >
-                  {isSavedUnlocked ? <EyeOff size={12} /> : <Eye size={12} />}
-                </button>
-              </div>
-
-              <span className="font-mono-num text-xl sm:text-2xl font-extrabold mt-1 block">
-                {isSavedUnlocked ? formatINR(totalSaved, false, true) : '₹ •••••'}
-              </span>
-
-              <span className="text-[11px] hm-text-muted mt-0.5 block">
-                {isSavedUnlocked
-                  ? `${selectedSavedInstruments.length} of ${savedInstrumentOptions.length} instruments included`
-                  : 'Selected bank, cash, and wealth instruments'}
-              </span>
-
-              {showSavedInstrumentPicker && (
-                <div
-                  role="dialog"
-                  aria-label="Select instruments for Total Saved"
-                  className="absolute right-0 top-full z-40 mt-2 max-h-80 w-80 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border hm-surface hm-border p-3 shadow-2xl"
-                >
-                  <div className="mb-2 flex items-center justify-between border-b hm-border pb-2">
-                    <span className="text-[10px] font-extrabold uppercase tracking-wider">
-                      Include in Total Saved
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowSavedInstrumentPicker(false)}
-                      className="text-[11px] font-bold underline hm-text-muted cursor-pointer"
-                    >
-                      Done
-                    </button>
-                  </div>
-                  <div className="space-y-1">
-                    {savedInstrumentOptions.map(instrument => {
-                      const checked = !excludedSavedInstruments.has(instrument.id);
-                      return (
-                        <button
-                          key={instrument.id}
-                          type="button"
-                          aria-pressed={checked}
-                          onClick={() => onToggleSavedInstrument(instrument.id)}
-                          className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-2 text-left hover:opacity-80 cursor-pointer"
-                        >
-                          <span className="flex min-w-0 items-center gap-2">
-                            <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border hm-border ${checked ? 'hm-btn-primary' : ''}`}>
-                              {checked && <Check size={11} strokeWidth={3} />}
-                            </span>
-                            <span className="truncate text-[11px] font-semibold">{instrument.name}</span>
-                          </span>
-                          {isSavedUnlocked && (
-                            <span className="shrink-0 font-mono-num text-[10px] hm-text-muted">
-                              {formatINR(instrument.balance)}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                    {savedInstrumentOptions.length === 0 && (
-                      <p className="p-2 text-[11px] hm-text-muted">Add a bank, investment, or savings goal to start.</p>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
           </div>
         </div>
       </section>
@@ -529,62 +362,6 @@ export default function OverviewView({
         </div>
       </section>
 
-      {/* PIN VERIFICATION MODAL (Only opens if a PIN is actually set in Profile) */}
-      {showSavedPinModal && configuredPin && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-xs rounded-2xl border hm-surface hm-border p-6 space-y-4 shadow-2xl text-xs">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Lock size={16} />
-                <h3 className="text-sm font-extrabold uppercase tracking-wider">
-                  Unlock Total Saved
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowSavedPinModal(false)}
-                className="p-1 hm-text-muted cursor-pointer"
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <form onSubmit={handleVerifySavedPin} className="space-y-3">
-              <p className="hm-text-muted">
-                Enter your 4-digit Profile PIN to view your combined <strong>bank, cash, and liquid fund</strong> savings:
-              </p>
-              <input
-                type="password"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                maxLength={4}
-                autoFocus
-                value={pinAttempt}
-                onChange={(e) => {
-                  const val = e.target.value.replace(/\D/g, '').slice(0, 4);
-                  setPinAttempt(val);
-                  setPinError('');
-                  if (val === configuredPin) {
-                    setIsSavedUnlocked(true);
-                    setShowSavedPinModal(false);
-                  }
-                }}
-                placeholder="••••"
-                className="hm-input font-mono-num w-full rounded-xl py-2.5 text-center text-lg font-extrabold tracking-widest outline-none"
-              />
-              {pinError && (
-                <p className="text-rose-500 font-bold text-center">{pinError}</p>
-              )}
-              <button
-                type="submit"
-                className="w-full py-2.5 rounded-xl hm-btn-primary font-extrabold uppercase tracking-wider cursor-pointer"
-              >
-                Reveal Total Saved
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

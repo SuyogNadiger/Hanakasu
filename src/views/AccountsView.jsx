@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   Archive, Pin, Pencil, Plus, RotateCcw, Check, CheckCircle2,
-  AlertTriangle, X, Settings
+  AlertTriangle, X, Settings, Trash2
 } from 'lucide-react';
 import { ACCOUNT_TYPES } from '../data/defaults';
 import { formatDateDisplay, formatINR } from '../engine/financeEngine';
@@ -77,7 +77,7 @@ function AccountActionsMenu({
         aria-label={`${account.name} settings`}
         aria-expanded={isOpen}
         onClick={() => setIsOpen((open) => !open)}
-        className="min-h-11 min-w-11 rounded-lg border hm-elevated hm-border p-2 hm-text-muted hover:opacity-100 cursor-pointer"
+        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border hm-elevated hm-border p-2 hm-text-muted hover:opacity-100 cursor-pointer"
       >
         <Settings size={14} />
       </button>
@@ -147,6 +147,7 @@ export default function AccountsView({
   onAddAccount,
   onArchiveAccount,
   onRestoreAccount,
+  onDeleteArchivedAccount,
   getAccountArchiveBlockReason
 }) {
   const [editingAccount, setEditingAccount] = useState(null);
@@ -268,7 +269,7 @@ export default function AccountsView({
         </div>
         <button
           onClick={() => setShowAddModal(true)}
-          className="px-4 py-2.5 rounded-xl hm-btn-primary font-extrabold text-xs uppercase tracking-wider flex items-center gap-1.5 cursor-pointer w-fit"
+        className="min-h-11 w-fit rounded-xl hm-btn-primary px-4 py-2.5 font-extrabold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer"
         >
           <Plus size={14} /> Add Account
         </button>
@@ -402,7 +403,7 @@ export default function AccountsView({
             .map(acc => (
               <div
                 key={acc.id}
-                className="py-4 px-2 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-[#412D15]/10 transition"
+                className="py-4 px-2 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-[#412D15]/10 hm-hover-surface"
               >
                 <div className="flex items-center gap-3.5">
                   <BrandLogo brand={acc.brand} name={acc.name} size={34} />
@@ -446,17 +447,26 @@ export default function AccountsView({
                   <div>
                     <p className="text-sm font-bold">{account.name}</p>
                     <p className="text-[11px] hm-text-muted">
-                      History is retained; restore to include it in current balances.
+                      Ledger entries are retained. Permanently deleting removes this account label from history.
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onRestoreAccount(account.id)}
-                  className="min-h-11 rounded-xl border hm-border px-3 py-2 text-xs font-bold cursor-pointer"
-                >
-                  <RotateCcw size={13} className="mr-1.5 inline" /> Restore
-                </button>
+                <div className="flex w-full flex-wrap justify-end gap-2 sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={() => onRestoreAccount(account.id)}
+                    className="inline-flex min-h-11 items-center justify-center rounded-xl border hm-border px-3 py-2 text-xs font-bold cursor-pointer"
+                  >
+                    <RotateCcw size={13} className="mr-1.5" /> Restore
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteArchivedAccount(account.id)}
+                    className="inline-flex min-h-11 items-center justify-center rounded-xl border border-rose-500/40 px-3 py-2 text-xs font-bold text-rose-500 cursor-pointer"
+                  >
+                    <Trash2 size={13} className="mr-1.5" /> Delete permanently
+                  </button>
+                </div>
               </div>
             ))}
           </div>
