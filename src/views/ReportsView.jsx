@@ -583,7 +583,7 @@ export default function ReportsView({
           </form>
           {newInvType === 'Mutual Fund (SIP)' && (
             <p className="text-[11px] hm-text-muted">
-              Adding a SIP also creates its linked monthly Autopay ledger rule. It records entries here; it does not debit your bank.
+              Adding a SIP also creates its linked monthly Autopay rule.
             </p>
           )}
         </div>

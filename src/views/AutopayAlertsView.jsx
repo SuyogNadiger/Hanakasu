@@ -24,17 +24,13 @@ const createAutopayRuleId = () =>
   `auto_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
 const getAlertLogDisplayMessage = (message) => {
-  if (
-    typeof message !== "string" ||
-    !message.startsWith("Standing Instruction Executed:")
-  ) {
-    return message;
-  }
+  if (typeof message !== "string") return message;
 
-  return `${message
+  return message
     .replace("Standing Instruction Executed:", "Legacy scheduled ledger entry:")
     .replace(" deducted for ", " recorded for ")
-    .replace("Next scheduled deduction:", "Next reminder date:")} The app did not move money.`;
+    .replace("Next scheduled deduction:", "Next reminder date:")
+    .replace(/\s*(?:Inbox delivery is not confirmed\.|The app did not move money\.|No money was moved by the app\.)/gi, "");
 };
 
 export default function AutopayAlertsView({
@@ -203,12 +199,6 @@ export default function AutopayAlertsView({
           </div>
         )}
       </section>
-
-      <p className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-relaxed">
-        These rules record scheduled entries in this ledger; they do not contact
-        your bank or move money. Check with your bank or investment provider to
-        confirm an actual payment.
-      </p>
 
       {/* 1. SCHEDULED LEDGER ENTRIES */}
       <section className="space-y-4">
@@ -402,8 +392,7 @@ export default function AutopayAlertsView({
               The selected account currently has{" "}
               <strong>{formatINR(availableFundingBalance, hideBalances)}</strong>{" "}
               available, less than this recurring amount. Recording a due entry
-              may put its ledger balance below zero. This app does not check your
-              bank's live balance or move money.
+              may put its ledger balance below zero.
             </p>
           )}
 
@@ -943,7 +932,7 @@ export default function AutopayAlertsView({
                       {log.channel?.startsWith("Email Dispatch →")
                         ? log.channel.replace(
                             "Email Dispatch →",
-                            "Prior request (delivery unconfirmed) →",
+                            "Email dispatch →",
                           )
                         : log.channel}
                     </span>

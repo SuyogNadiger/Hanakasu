@@ -654,7 +654,7 @@ export default function App({ user, onSignOut }) {
       id: "log_" + Date.now(),
       channel: `${delivery.accepted ? "Email service accepted" : "Email request failed"} → ${contact}`,
       message: delivery.accepted
-        ? `${message} Inbox delivery is not confirmed.`
+        ? message
         : `${message} ${delivery.error}`,
       time: new Date().toLocaleTimeString("en-IN", {
         hour: "2-digit",
@@ -667,7 +667,7 @@ export default function App({ user, onSignOut }) {
     }));
     setToastAlert(
       delivery.accepted
-        ? `Email service accepted the request for ${contact}. Inbox delivery is not confirmed.`
+        ? `Email service accepted the request for ${contact}.`
         : `Email request failed: ${delivery.error}`,
     );
     setTimeout(() => setToastAlert(null), 4500);
@@ -783,7 +783,7 @@ export default function App({ user, onSignOut }) {
       );
 
       dispatchAlert(
-        `A scheduled ledger entry for ${formatINR(rule.amount)} was recorded for ${rule.title} (${rule.frequency}). No money was moved by the app. Next reminder date: ${formatDateDisplay(nextDateISO)}.`,
+        `A scheduled ledger entry for ${formatINR(rule.amount)} was recorded for ${rule.title} (${rule.frequency}). Next reminder date: ${formatDateDisplay(nextDateISO)}.`,
         "AUTOPAY LEDGER REMINDER",
       );
     });
@@ -986,7 +986,7 @@ export default function App({ user, onSignOut }) {
     }));
 
     dispatchAlert(
-      `A credit-card payment of ${formatINR(dueAmount, false, true)} was recorded from ${sourceAccount.name}. The app did not initiate a bank payment; confirm the actual payment with your provider.`,
+      `A credit-card payment of ${formatINR(dueAmount, false, true)} was recorded from ${sourceAccount.name}.`,
       "CREDIT CARD SETTLEMENT",
     );
   };
@@ -1277,7 +1277,7 @@ export default function App({ user, onSignOut }) {
     );
 
     dispatchAlert(
-      `A scheduled ledger entry for ${formatINR(rule.amount)} was recorded for ${rule.title} (${rule.frequency}). No money was moved by the app. Next reminder date: ${formatDateDisplay(nextDateISO)}.`,
+      `A scheduled ledger entry for ${formatINR(rule.amount)} was recorded for ${rule.title} (${rule.frequency}). Next reminder date: ${formatDateDisplay(nextDateISO)}.`,
       "AUTOPAY LEDGER REMINDER",
     );
   };

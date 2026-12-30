@@ -280,10 +280,6 @@ export default function AccountsView({
         <span className="text-[11px] font-bold uppercase tracking-widest hm-text-muted block">
           Credit Cards
         </span>
-        <p className="text-xs hm-text-muted">
-          Recording a payment updates this ledger only; it does not send money to your bank or card provider.
-        </p>
-
         {finState.ccAlerts.map(cc => {
           const isZeroDue = cc.used <= 0;
           const dueDateLabel = formatDateDisplay(cc.nextDueISO);
