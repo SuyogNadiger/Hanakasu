@@ -42,6 +42,27 @@ test("deleting and restoring a linked investment contribution reverses and reapp
   assert.equal(afterUndo.investments[0].currentValue, 350);
 });
 
+test("linked contributions keep current value equal to invested amount until manually changed", () => {
+  const data = {
+    goals: [],
+    investments: [{
+      id: "inv_index",
+      investedAmount: 500,
+      currentValue: 0,
+    }],
+  };
+  const transaction = {
+    type: "investment_contrib",
+    linkedInvestmentId: "inv_index",
+    amount: 75,
+  };
+  const updated = applyLinkedContributionChange(data, null, transaction);
+
+  assert.equal(updated.investments[0].investedAmount, 575);
+  assert.equal(updated.investments[0].currentValue, 575);
+  assert.equal(updated.investments[0].currentValueManuallyUpdated, false);
+});
+
 test("legacy unlinked contributions leave stored aggregate values unchanged", () => {
   const data = {
     goals: [{ id: "goal_trip", savedAmount: 500 }],

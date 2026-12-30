@@ -2041,6 +2041,7 @@ export default function App({ user, onSignOut }) {
                         investmentMode: "SIP (Monthly)",
                         investedAmount: 0,
                         currentValue: 0,
+                        currentValueManuallyUpdated: false,
                         sipAmount: Number(rule.amount) || 0,
                         sipDay: Number(rule.deductDay) || 1,
                         accountId: rule.accountId || "",

@@ -1,6 +1,7 @@
 import { ACCOUNT_TYPES } from "../data/defaults.js";
 import { auth } from "../firebase.js";
 import { matchAccountMention } from "./accountMatching.js";
+import { hasManualCurrentValue } from "./linkedContributions.js";
 
 export const getTodayISO = () => {
   const today = new Date();
@@ -1008,7 +1009,12 @@ export function computeFinancialState(
   );
   const totalInvestmentValue = activeInvestments.reduce(
     (sum, investment) =>
-      sum + (Number(investment.currentValue ?? investment.investedAmount) || 0),
+      sum +
+      (Number(
+        hasManualCurrentValue(investment)
+          ? investment.currentValue
+          : investment.investedAmount,
+      ) || 0),
     0,
   );
   const totalGoalsSaved = activeGoals.reduce(

@@ -8,6 +8,17 @@ function contributionAmount(transaction, type, linkKey, entityId) {
     : 0;
 }
 
+export function hasManualCurrentValue(investment) {
+  if (typeof investment.currentValueManuallyUpdated === "boolean") {
+    return investment.currentValueManuallyUpdated;
+  }
+  const currentValue = Number(investment.currentValue);
+  return (
+    currentValue > 0 &&
+    currentValue !== Number(investment.investedAmount)
+  );
+}
+
 export function linkLegacyContributionTransactions(data) {
   const goals = data.goals || [];
   const investments = data.investments || [];
@@ -110,19 +121,22 @@ export function applyLinkedContributionChange(data, previousTransaction, nextTra
       );
       const delta = nextAmount - previousAmount;
       if (delta === 0) return investment;
+      const investedAmount = Math.max(
+        0,
+        roundAmount(Number(investment.investedAmount) + delta),
+      );
+      const currentValueManuallyUpdated = hasManualCurrentValue(investment);
       const updatedInvestment = {
         ...investment,
-        investedAmount: Math.max(
-          0,
-          roundAmount(Number(investment.investedAmount) + delta),
-        ),
+        investedAmount,
+        currentValueManuallyUpdated,
+        currentValue: currentValueManuallyUpdated
+          ? Math.max(
+              0,
+              roundAmount(Number(investment.currentValue) + delta),
+            )
+          : investedAmount,
       };
-      if (investment.currentValue !== undefined && investment.currentValue !== null) {
-        updatedInvestment.currentValue = Math.max(
-          0,
-          roundAmount(Number(investment.currentValue) + delta),
-        );
-      }
       return updatedInvestment;
     }),
   };

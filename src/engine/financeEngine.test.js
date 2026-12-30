@@ -111,6 +111,22 @@ test("archived accounts and holdings retain source data but are excluded from cu
   assert.equal(data.transactions.length, 1);
 });
 
+test("unmanually updated investment values follow invested amounts", () => {
+  const state = computeFinancialState({
+    accounts: [],
+    transactions: [],
+    investments: [{
+      id: "inv_index",
+      investedAmount: 500,
+      currentValue: 0,
+      currentValueManuallyUpdated: false,
+    }],
+    goals: [],
+  }, "2026-01");
+
+  assert.equal(state.totalInvestmentValue, 500);
+});
+
 test("reserve transfers route to the configured bank and lock the transferred amount", () => {
   const state = computeFinancialState({
     accounts: [

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Archive, Pencil, Check, Plus, RotateCcw, X, Trash2 } from 'lucide-react';
 import { formatINR, getTodayISO } from '../engine/financeEngine';
 import { BrandLogo } from '../components/Sidebar';
+import { hasManualCurrentValue } from '../engine/linkedContributions';
 
 export default function ReportsView({
   finState,
@@ -39,6 +40,7 @@ export default function ReportsView({
   const [newSipAmount, setNewSipAmount] = useState('');
   const [newSipDate, setNewSipDate] = useState(getTodayISO());
   const [newSipAccountId, setNewSipAccountId] = useState('');
+  const [investmentFormOpen, setInvestmentFormOpen] = useState(false);
 
   const {
     netWorth,
@@ -316,7 +318,7 @@ export default function ReportsView({
       {/* 3. SIMPLIFIED MUTUAL FUNDS & GOLD PORTFOLIO (Point 12: No Gain/Loss Clutter) */}
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:gap-10">
         <div className="lg:col-span-7 space-y-4">
-          <div className="flex items-center justify-between border-b hm-border pb-3">
+          <div className="flex flex-col gap-3 border-b hm-border pb-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <h2 className="text-sm font-extrabold uppercase tracking-wider">
                 Mutual Funds & Gold Holdings
@@ -324,10 +326,17 @@ export default function ReportsView({
               <p className="text-xs hm-text-muted">
                 Current portfolio value {formatINR(totalInvestmentValue, hideBalances, true)} · Invested {formatINR(totalInvestedCost, hideBalances, true)}
               </p>
-              <p className="text-[11px] hm-text-muted">
-                Enter each holding’s current market value; holdings without one use invested amount. Prices are not fetched automatically.
-              </p>
             </div>
+            <button
+              type="button"
+              onClick={() => setInvestmentFormOpen((open) => !open)}
+              aria-expanded={investmentFormOpen}
+              aria-controls="add-investment-form"
+              className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl hm-btn-primary px-4 py-2 text-xs font-bold cursor-pointer"
+            >
+              {investmentFormOpen ? <X size={14} /> : <Plus size={14} />}
+              {investmentFormOpen ? 'Close form' : 'Add fund / stock'}
+            </button>
           </div>
 
           <div className="divide-y hm-border border-b">
@@ -353,9 +362,21 @@ export default function ReportsView({
                         <input
                           type="number"
                           value={invDraft.investedAmount}
-                          onChange={(e) =>
-                            setInvDraft({ ...invDraft, investedAmount: Number(e.target.value) })
-                          }
+                          onChange={(e) => {
+                            const investedAmount = Number(e.target.value);
+                            setInvDraft((previous) => {
+                              const currentValueManuallyUpdated =
+                                hasManualCurrentValue(previous);
+                              return {
+                                ...previous,
+                                investedAmount,
+                                currentValue: currentValueManuallyUpdated
+                                  ? previous.currentValue
+                                  : investedAmount,
+                                currentValueManuallyUpdated,
+                              };
+                            });
+                          }}
                           className="hm-input font-mono-num w-28 rounded-lg px-2.5 py-1 font-bold"
                         />
                       </div>
@@ -364,9 +385,17 @@ export default function ReportsView({
                         <input
                           type="number"
                           step="any"
-                          value={invDraft.currentValue ?? invDraft.investedAmount ?? 0}
+                          value={
+                            hasManualCurrentValue(invDraft)
+                              ? invDraft.currentValue ?? 0
+                              : invDraft.investedAmount ?? 0
+                          }
                           onChange={(e) =>
-                            setInvDraft({ ...invDraft, currentValue: Number(e.target.value) })
+                            setInvDraft({
+                              ...invDraft,
+                              currentValue: Number(e.target.value),
+                              currentValueManuallyUpdated: true,
+                            })
                           }
                           className="hm-input font-mono-num w-28 rounded-lg px-2.5 py-1 font-bold"
                         />
@@ -397,7 +426,15 @@ export default function ReportsView({
                       </div>
                       <button
                         onClick={() => {
-                          onUpdateInvestment(inv.id, invDraft);
+                          const currentValueManuallyUpdated =
+                            hasManualCurrentValue(invDraft);
+                          onUpdateInvestment(inv.id, {
+                            ...invDraft,
+                            currentValueManuallyUpdated,
+                            currentValue: currentValueManuallyUpdated
+                              ? Number(invDraft.currentValue) || 0
+                              : Number(invDraft.investedAmount) || 0,
+                          });
                           setEditingInvId(null);
                         }}
                         className="p-2 rounded-lg hm-btn-primary mt-3.5 cursor-pointer"
@@ -408,12 +445,22 @@ export default function ReportsView({
                   ) : (
                     <div className="flex items-center gap-2.5">
                       <span className="font-mono-num text-base font-extrabold">
-                        {formatINR(inv.currentValue ?? inv.investedAmount, hideBalances, true)}
+                        {formatINR(
+                          hasManualCurrentValue(inv)
+                            ? inv.currentValue
+                            : inv.investedAmount,
+                          hideBalances,
+                          true,
+                        )}
                       </span>
                       <button
                         onClick={() => {
                           setEditingInvId(inv.id);
-                          setInvDraft({ ...inv });
+                          setInvDraft({
+                            ...inv,
+                            currentValueManuallyUpdated:
+                              hasManualCurrentValue(inv),
+                          });
                         }}
                         title="Edit Holding"
                         className="p-1.5 rounded-lg border hm-elevated hm-border hm-text-muted hover:opacity-100 cursor-pointer"
@@ -474,6 +521,7 @@ export default function ReportsView({
 
           {/* Simple Add Holding Row */}
           <form
+            id="add-investment-form"
             onSubmit={(e) => {
               e.preventDefault();
               const isSip = newInvType === 'Mutual Fund (SIP)';
@@ -492,6 +540,7 @@ export default function ReportsView({
                 type: newInvType,
                 investedAmount: 0,
                 currentValue: 0,
+                currentValueManuallyUpdated: false,
                 investmentMode: isSip ? 'SIP (Monthly)' : 'One-time Lumpsum',
                 sipAmount: isSip ? Number(newSipAmount) : 0,
                 sipDay: isSip ? Number(newSipDate.split('-')[2]) : 1,
@@ -505,8 +554,9 @@ export default function ReportsView({
               setNewInvName('');
               setNewSipAmount('');
               setNewSipDate(getTodayISO());
+              setInvestmentFormOpen(false);
             }}
-            className="grid grid-cols-1 gap-2 pt-1 text-xs sm:grid-cols-2"
+            className={`${investmentFormOpen ? '' : 'hidden '}grid grid-cols-1 gap-2 pt-1 text-xs sm:grid-cols-2`}
           >
             <input
               type="text"
@@ -581,7 +631,7 @@ export default function ReportsView({
               <Plus size={14} /> Add
             </button>
           </form>
-          {newInvType === 'Mutual Fund (SIP)' && (
+          {investmentFormOpen && newInvType === 'Mutual Fund (SIP)' && (
             <p className="text-[11px] hm-text-muted">
               Adding a SIP also creates its linked monthly Autopay rule.
             </p>
