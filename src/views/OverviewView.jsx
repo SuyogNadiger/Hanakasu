@@ -118,8 +118,15 @@ export default function OverviewView({
                         <BrandLogo brand={bank.brand} name={bank.name} size={18} />
                         <span>{bank.name}</span>
                       </span>
-                      <span className="font-mono-num hm-text-muted">
-                        {formatINR(bank.currentBalance, hideBalances)}
+                      <span className="text-right">
+                        <span className="font-mono-num hm-text-muted block">
+                          {formatINR(bank.currentBalance, hideBalances)}
+                        </span>
+                        {bank.lockedReserveBalance > 0 && (
+                          <span className="text-[9px] hm-text-muted block">
+                            Locked {formatINR(bank.lockedReserveBalance, hideBalances)} · Total {formatINR(bank.grossBalance, hideBalances)}
+                          </span>
+                        )}
                       </span>
                     </button>
                   );
@@ -234,6 +241,11 @@ export default function OverviewView({
               <div className="font-mono-num text-xl font-extrabold tracking-tight mt-4">
                 {formatINR(acc.currentBalance, hideBalances, true)}
               </div>
+              {acc.lockedReserveBalance > 0 && (
+                <div className="text-[10px] hm-text-muted mt-0.5">
+                  Locked {formatINR(acc.lockedReserveBalance, hideBalances)} · Total {formatINR(acc.grossBalance, hideBalances)}
+                </div>
+              )}
             </div>
           ))}
         </div>

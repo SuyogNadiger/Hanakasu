@@ -821,6 +821,28 @@ export function computeFinancialState(
     emergencyReserves = null,
   } = data;
 
+  const reserveConfigs = Array.isArray(emergencyReserves)
+    ? emergencyReserves.map((reserve, index) => ({
+        ...reserve,
+        id: reserve.id || `reserve_${index}`,
+      }))
+    : [{ id: "reserve_default", ...emergencyReserve }];
+  const reserveById = new Map(
+    reserveConfigs.map((reserve) => [reserve.id, reserve]),
+  );
+  const getReserveAccountId = (transaction, accountId) => {
+    if (!accountId?.startsWith("emergency_reserve:")) return accountId;
+    const reserveId =
+      transaction.emergencyReserveId ||
+      accountId.slice("emergency_reserve:".length);
+    const reserve = reserveById.get(reserveId);
+    const backingAccountId =
+      transaction.emergencyReserveBackingAccountId || reserve?.sourceAccountId;
+    return backingAccountId === "custom_reserve"
+      ? accountId
+      : backingAccountId || accountId;
+  };
+
   const accountMap = {};
   accounts.forEach((acc) => {
     if (acc.type === "liquid_mf" || acc.isArchived) return;
@@ -847,8 +869,14 @@ export function computeFinancialState(
 
   chronologicalTxs.forEach((tx) => {
     const amt = Number(tx.amount) || 0;
-    const acc = accountMap[tx.accountId];
-    const toAcc = tx.toAccountId ? accountMap[tx.toAccountId] : null;
+    const sourceAccountId = tx.isEmergencyReserveWithdrawal
+      ? getReserveAccountId(tx, tx.accountId)
+      : tx.accountId;
+    const destinationAccountId = tx.isEmergencyReserveContribution
+      ? getReserveAccountId(tx, tx.toAccountId)
+      : tx.toAccountId;
+    const acc = accountMap[sourceAccountId];
+    const toAcc = destinationAccountId ? accountMap[destinationAccountId] : null;
 
     if (tx.type === "income") {
       if (acc && !acc.isLiability) {
@@ -863,13 +891,13 @@ export function computeFinancialState(
         acc.txCount += 1;
       }
     } else if (tx.type === "transfer") {
-      if (tx.accountId === "liquid_mf") {
+      if (sourceAccountId === "liquid_mf") {
         liquidMfBalance = Number((liquidMfBalance - amt).toFixed(2));
       } else if (acc && !acc.isLiability) {
         acc.currentBalance = Number((acc.currentBalance - amt).toFixed(2));
         acc.txCount += 1;
       }
-      if (tx.toAccountId === "liquid_mf") {
+      if (destinationAccountId === "liquid_mf") {
         liquidMfBalance = Number((liquidMfBalance + amt).toFixed(2));
       } else if (toAcc) {
         toAcc.currentBalance = Number(
@@ -900,52 +928,77 @@ export function computeFinancialState(
   const computedAccounts = Object.values(accountMap);
   computedAccounts.forEach((account) => {
     account.grossBalance = account.currentBalance;
+    account.lockedReserveBalance = 0;
   });
   const liquidMfGrossBalance = liquidMfBalance;
   const bankAccounts = computedAccounts.filter((a) => a.isBank);
-  const reserveConfigs = Array.isArray(emergencyReserves)
-    ? emergencyReserves
-    : [{ id: "reserve_default", ...emergencyReserve }];
+  const remainingTrackedBalance = new Map(
+    computedAccounts.map((account) => [account.id, Math.max(0, account.grossBalance)]),
+  );
+  remainingTrackedBalance.set("liquid_mf", Math.max(0, liquidMfGrossBalance));
   const computedReserves = reserveConfigs.map((reserve, index) => {
     const configuredAmount = Math.max(0, Number(reserve.amount) || 0);
-    const isCustomSource = reserve.sourceAccountId === "custom_reserve";
-    const sourceAccount =
-      reserve.sourceAccountId === "liquid_mf" || isCustomSource
-        ? null
-        : accountMap[reserve.sourceAccountId];
-    const sourceBalance = Math.max(
-      0,
-      isCustomSource
+    const sourceAccount = reserve.sourceAccountId === "liquid_mf"
+      ? null
+      : accountMap[reserve.sourceAccountId];
+    const isTrackedSource =
+      reserve.sourceAccountId === "liquid_mf" || Boolean(sourceAccount?.isLiquid);
+    const isStandaloneSource = reserve.sourceAccountId === "custom_reserve";
+    const availableAtSource = isTrackedSource
+      ? remainingTrackedBalance.get(reserve.sourceAccountId) || 0
+      : isStandaloneSource
         ? configuredAmount
-        : reserve.sourceAccountId === "liquid_mf"
-          ? liquidMfGrossBalance
-          : sourceAccount?.grossBalance || 0,
-    );
-    const hasTrackedSource =
-      reserve.sourceAccountId === "liquid_mf" ||
-      Boolean(accountMap[reserve.sourceAccountId]);
+        : 0;
+    const lockedAmount = isTrackedSource
+      ? Math.min(configuredAmount, availableAtSource)
+      : 0;
+    const shortfall = isTrackedSource || !isStandaloneSource
+      ? Number((configuredAmount - (isStandaloneSource ? configuredAmount : lockedAmount)).toFixed(2))
+      : 0;
+
+    if (isTrackedSource) {
+      remainingTrackedBalance.set(
+        reserve.sourceAccountId,
+        Number((availableAtSource - lockedAmount).toFixed(2)),
+      );
+      if (sourceAccount?.isLiquid) {
+        sourceAccount.lockedReserveBalance = Number(
+          (sourceAccount.lockedReserveBalance + lockedAmount).toFixed(2),
+        );
+      }
+    }
+
     return {
       ...reserve,
       id: reserve.id || `reserve_${index}`,
       balance: configuredAmount,
-      shortfall: 0,
-      sourceBalance,
-      isStandaloneAsset: isCustomSource || !hasTrackedSource,
+      lockedAmount,
+      shortfall,
     };
   });
+  const liquidMfLockedReserveBalance =
+    liquidMfGrossBalance - (remainingTrackedBalance.get("liquid_mf") || 0);
+  computedAccounts.forEach((account) => {
+    account.currentBalance = Number(
+      (account.grossBalance - account.lockedReserveBalance).toFixed(2),
+    );
+  });
+  liquidMfBalance = Number(
+    (liquidMfGrossBalance - liquidMfLockedReserveBalance).toFixed(2),
+  );
   const emergencyReserveBalance = computedReserves.reduce(
     (sum, reserve) => sum + reserve.balance,
     0,
   );
+  const emergencyReserveShortfall = computedReserves.reduce(
+    (sum, reserve) => sum + reserve.shortfall,
+    0,
+  );
   const emergencyReserveStandaloneBalance = computedReserves
-    .filter((reserve) => reserve.isStandaloneAsset)
-    .reduce(
-      (sum, reserve) => sum + reserve.balance,
-      0,
-    );
-  const emergencyReserveShortfall = 0;
-  const emergencyReserveSourceBalance = computedReserves.reduce(
-    (maximum, reserve) => Math.max(maximum, reserve.sourceBalance),
+    .filter((reserve) => reserve.sourceAccountId === "custom_reserve")
+    .reduce((sum, reserve) => sum + reserve.balance, 0);
+  const lockedAccountReserveBalance = computedAccounts.reduce(
+    (sum, account) => sum + account.lockedReserveBalance,
     0,
   );
 
@@ -1103,7 +1156,9 @@ export function computeFinancialState(
 
   const totalAssets =
     allSpendableLiquidBalance +
+    lockedAccountReserveBalance +
     liquidMfBalance +
+    liquidMfLockedReserveBalance +
     emergencyReserveStandaloneBalance +
     totalInvestmentValue +
     totalGoalsSaved;
@@ -1117,10 +1172,8 @@ export function computeFinancialState(
     allSpendableLiquidBalance,
     liquidMfBalance,
     emergencyReserveBalance,
-    emergencyReserveStandaloneBalance,
     emergencyReserves: computedReserves,
     emergencyReserveShortfall,
-    emergencyReserveSourceBalance,
     liquidMfGrossBalance,
     pinnedAccounts,
     ccAlerts,

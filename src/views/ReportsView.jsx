@@ -74,6 +74,25 @@ export default function ReportsView({
   const selectedReserveState = finState.emergencyReserves?.find(
     (reserve) => reserve.id === selectedReserveId,
   );
+  const reserveDraftSourceAccount = computedAccounts.find(
+    (account) => account.id === reserveDraft.sourceAccountId,
+  );
+  const reserveDraftSourceBalance = reserveDraft.sourceAccountId === 'liquid_mf'
+    ? finState.liquidMfGrossBalance
+    : reserveDraftSourceAccount?.grossBalance;
+  const reserveDraftOtherLocked = (finState.emergencyReserves || [])
+    .filter(
+      (reserve) =>
+        reserve.sourceAccountId === reserveDraft.sourceAccountId &&
+        reserve.id !== reserveDraft.id,
+    )
+    .reduce((sum, reserve) => sum + (Number(reserve.balance) || 0), 0);
+  const reserveDraftMaxAmount = Number.isFinite(reserveDraftSourceBalance)
+    ? Math.max(
+        0,
+        Number((reserveDraftSourceBalance - reserveDraftOtherLocked - 0.01).toFixed(2)),
+      )
+    : undefined;
   const sourceNameFor = (reserve) => reserve.sourceAccountId === 'custom_reserve'
     ? reserve.customSourceName || 'Custom location'
     : reserve.sourceAccountId === 'liquid_mf'
@@ -179,6 +198,11 @@ export default function ReportsView({
                 <div className="min-w-0">
                   <p className="truncate text-sm font-extrabold">{reserve.name || 'Emergency Reserve'}</p>
                   <p className="text-[11px] hm-text-muted">Saved in {sourceNameFor(reserve)}</p>
+                  {reserveState?.shortfall > 0 && (
+                    <p className="text-[10px] text-amber-600">
+                      {formatINR(reserveState.shortfall, hideBalances)} is not backed by the current balance.
+                    </p>
+                  )}
                 </div>
               </div>
               <span className="shrink-0 font-mono-num text-sm font-extrabold">
@@ -279,6 +303,9 @@ export default function ReportsView({
                     {bankAccounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
                     <option value="custom_reserve">Other / custom location</option>
                   </select>
+                  <span className="mt-1 block text-[10px] normal-case">
+                    Record a transfer separately whenever the money physically moves between accounts.
+                  </span>
                 </label>
                 {reserveDraft.sourceAccountId === 'custom_reserve' && (
                   <label className="text-xs font-bold hm-text-muted">
@@ -293,12 +320,17 @@ export default function ReportsView({
                   </label>
                 )}
                 <label className="text-xs font-bold hm-text-muted">
-                  Existing reserve amount
-                  <input required type="number" min="0" step="0.01" value={reserveDraft.amount ?? 0} onChange={(event) => setReserveDraft({ ...reserveDraft, amount: event.target.value })} className="hm-input mt-1 min-h-11 w-full rounded-lg px-2.5 py-2 text-xs normal-case" />
+                  {reserveDraftMaxAmount !== undefined ? 'Locked amount' : 'Existing reserve amount'}
+                  <input required type="number" min="0" max={reserveDraftMaxAmount} step="0.01" value={reserveDraft.amount ?? 0} onChange={(event) => setReserveDraft({ ...reserveDraft, amount: event.target.value })} className="hm-input mt-1 min-h-11 w-full rounded-lg px-2.5 py-2 text-xs normal-case" />
                 </label>
+                {reserveDraftMaxAmount !== undefined && (
+                  <p className="text-[11px] hm-text-muted sm:col-span-2">
+                    This is part of the selected account balance, so it is not added to net worth again. It will be excluded from the available balance. Maximum available to lock: {formatINR(reserveDraftMaxAmount, hideBalances)}.
+                  </p>
+                )}
                 {reserveDraft.sourceAccountId === 'custom_reserve' && (
                   <p className="text-[11px] hm-text-muted sm:col-span-2">
-                    Custom locations are tracked as reserve balances. Enter the amount you currently hold there.
+                    Custom locations count as separate assets. Enter the amount you currently hold there.
                   </p>
                 )}
                 <button type="submit" className="min-h-11 self-end rounded-lg hm-btn-primary px-3 py-2 text-xs font-bold">
@@ -696,7 +728,7 @@ export default function ReportsView({
                     />
                     <button
                       onClick={() => {
-                        onAlterBalance(acc.id, parseFloat(bankInput) || 0, acc.currentBalance);
+                        onAlterBalance(acc.id, parseFloat(bankInput) || 0, acc.grossBalance);
                         setEditingBankId(null);
                       }}
                       className="p-1.5 rounded-lg hm-btn-primary cursor-pointer"
@@ -706,15 +738,22 @@ export default function ReportsView({
                   </div>
                 ) : (
                   <div className="flex items-center gap-2">
-                    <span className="font-mono-num text-sm font-extrabold">
-                      {formatINR(acc.currentBalance, hideBalances, true)}
-                    </span>
+                    <div className="text-right">
+                      <span className="font-mono-num text-sm font-extrabold">
+                        {formatINR(acc.currentBalance, hideBalances, true)}
+                      </span>
+                      {acc.lockedReserveBalance > 0 && (
+                        <p className="text-[10px] hm-text-muted">
+                          Locked {formatINR(acc.lockedReserveBalance, hideBalances)} · Total {formatINR(acc.grossBalance, hideBalances)}
+                        </p>
+                      )}
+                    </div>
                     <button
                       onClick={() => {
                         setEditingBankId(acc.id);
-                        setBankInput(String(acc.currentBalance));
+                        setBankInput(String(acc.grossBalance));
                       }}
-                      title="Edit Balance"
+                      title="Edit Total Balance"
                       className="p-1.5 rounded-lg border hm-elevated hm-border hm-text-muted hover:opacity-100 cursor-pointer"
                     >
                       <Pencil size={12} />

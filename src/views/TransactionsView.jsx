@@ -76,6 +76,12 @@ export default function TransactionsView({
 
   const getAccount = (id, reserveId, customSourceName) => {
     if (id === 'liquid_mf') return { name: 'Liquid MF (Savings)', brand: 'liquid' };
+    if (id?.startsWith('emergency_reserve:')) {
+      const reserve = data.emergencyReserves?.find(
+        (item) => item.id === (reserveId || id.slice('emergency_reserve:'.length)),
+      );
+      return { name: reserve?.name || customSourceName || 'Emergency reserve', brand: 'liquid' };
+    }
     if (id === 'custom_reserve') {
       const reserve = data.emergencyReserves?.find((item) => item.id === reserveId);
       return {
@@ -104,6 +110,7 @@ export default function TransactionsView({
       id === 'liquid_mf' ||
       id === 'emergency_reserve' ||
       id === 'custom_reserve' ||
+      id?.startsWith('emergency_reserve:') ||
       knownAccountIds.has(id);
 
     return new Set(

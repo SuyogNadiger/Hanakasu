@@ -1036,13 +1036,36 @@ export default function App({ user, onSignOut }) {
     const amount = Number(reserve.amount);
     const isCustomSource = reserve.sourceAccountId === "custom_reserve";
     const customSourceName = reserve.customSourceName?.trim() || "";
+    const trackedSourceBalance = reserve.sourceAccountId === "liquid_mf"
+      ? finState.liquidMfGrossBalance
+      : finState.computedAccounts.find(
+          (account) => account.id === reserve.sourceAccountId,
+        )?.grossBalance;
+    const otherLockedAmount = (finState.emergencyReserves || [])
+      .filter(
+        (item) =>
+          item.sourceAccountId === reserve.sourceAccountId &&
+          item.id !== reserve.id,
+      )
+      .reduce((sum, item) => sum + (Number(item.balance) || 0), 0);
+    const maxLockableAmount = Number.isFinite(trackedSourceBalance)
+      ? Math.max(
+          0,
+          Number((trackedSourceBalance - otherLockedAmount - 0.01).toFixed(2)),
+        )
+      : null;
     if (
       !reserve.name?.trim() ||
       !Number.isFinite(amount) ||
       amount < 0 ||
-      (isCustomSource && !customSourceName)
+      (isCustomSource && !customSourceName) ||
+      (maxLockableAmount !== null && amount > maxLockableAmount)
     ) {
-      alert("Enter a reserve name, valid amount, and custom location when selected.");
+      alert(
+        maxLockableAmount !== null && amount > maxLockableAmount
+          ? `Reserve amount must be below the available balance in the selected account. Maximum: ${formatINR(maxLockableAmount)}.`
+          : "Enter a reserve name, valid amount, and custom location when selected.",
+      );
       return false;
     }
 
@@ -1081,34 +1104,28 @@ export default function App({ user, onSignOut }) {
       return false;
     }
 
-    const sourceAccountId = reserve.sourceAccountId;
-    const transaction =
-      sourceAccountId === targetAccountId
-        ? null
-        : {
-            id: `tx_reserve_${Date.now()}`,
-            type: "transfer",
-            amount: withdrawal,
-            isEmergencyReserveWithdrawal: true,
-            emergencyReserveId: reserveId,
-            emergencyReserveSourceName:
-              sourceAccountId === "custom_reserve"
-                ? reserve.customSourceName || ""
-                : "",
-            date: getTodayISO(),
-            time: new Date().toLocaleTimeString("en-IN", {
-              hour: "2-digit",
-              minute: "2-digit",
-              hour12: true,
-            }),
-            accountId: sourceAccountId,
-            toAccountId: targetAccountId,
-            categoryId: "cat_other",
-            subcategory: `${reserve.name} Withdrawal`,
-            paymentMethod: "Net Banking",
-            description: `Released ${reserve.name} to ${targetAccount.name}`,
-            createdAt: Date.now(),
-          };
+    const transaction = {
+      id: `tx_reserve_${Date.now()}`,
+      type: "transfer",
+      amount: withdrawal,
+      isEmergencyReserveWithdrawal: true,
+      emergencyReserveId: reserveId,
+      emergencyReserveSourceName: reserve.name,
+      emergencyReserveBackingAccountId: reserve.sourceAccountId,
+      date: getTodayISO(),
+      time: new Date().toLocaleTimeString("en-IN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: true,
+      }),
+      accountId: `emergency_reserve:${reserveId}`,
+      toAccountId: targetAccountId,
+      categoryId: "cat_other",
+      subcategory: `${reserve.name} Withdrawal`,
+      paymentMethod: "Net Banking",
+      description: `Released ${reserve.name} to ${targetAccount.name}`,
+      createdAt: Date.now(),
+    };
 
     updateLocalData((prev) => {
       const reserves = (prev.emergencyReserves || []).map((item) =>
@@ -1120,7 +1137,7 @@ export default function App({ user, onSignOut }) {
         ...prev,
         emergencyReserves: reserves,
         emergencyReserve: reserves[0] || prev.emergencyReserve,
-        transactions: transaction ? [transaction, ...prev.transactions] : prev.transactions,
+        transactions: [transaction, ...prev.transactions],
       };
     });
     showConfirmation(`${reserve.name} withdrawn.`);
@@ -1162,7 +1179,7 @@ export default function App({ user, onSignOut }) {
     if (data.settings.primaryAccountId === accountId) {
       return "Choose another primary account first.";
     }
-    if (data.emergencyReserve?.sourceAccountId === accountId) {
+    if ((data.emergencyReserves || []).some((reserve) => reserve.sourceAccountId === accountId)) {
       return "Change the emergency reserve source first.";
     }
     if ((data.autopayRules || []).some((rule) => rule.accountId === accountId)) {
@@ -1219,7 +1236,7 @@ export default function App({ user, onSignOut }) {
     }
     if (
       data.settings.primaryAccountId === accountId ||
-      data.emergencyReserve?.sourceAccountId === accountId ||
+      (data.emergencyReserves || []).some((reserve) => reserve.sourceAccountId === accountId) ||
       (data.autopayRules || []).some((rule) => rule.accountId === accountId) ||
       (data.accounts || []).some(
         (item) =>

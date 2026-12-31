@@ -178,7 +178,7 @@ export default function AccountsView({
       name: account.name || '',
       nickname: account.nickname || '',
       brand: account.brand || '',
-      currentBalance: String(account.currentBalance ?? 0),
+      currentBalance: String(account.grossBalance ?? account.currentBalance ?? 0),
       includeInTotalBank: account.includeInTotalBank !== false,
       creditLimit: String(account.creditLimit ?? ''),
       alertThresholdPct: String(account.alertThresholdPct ?? ''),
@@ -243,7 +243,8 @@ export default function AccountsView({
     }
 
     const nextBalance = Number(accountDraft.currentBalance);
-    const currentBalance = Number(editingAccount.currentBalance) || 0;
+    const currentBalance =
+      Number(editingAccount.grossBalance ?? editingAccount.currentBalance) || 0;
     if (!Number.isFinite(nextBalance)) {
       setAccountFormError('Enter a valid balance.');
       return;
@@ -410,9 +411,16 @@ export default function AccountsView({
                 </div>
 
                 <div className="flex items-center justify-between sm:justify-end gap-3">
-                  <span className="font-mono-num text-lg font-extrabold">
-                    {formatINR(acc.currentBalance, hideBalances, true)}
-                  </span>
+                  <div className="text-right">
+                    <span className="font-mono-num text-lg font-extrabold">
+                      {formatINR(acc.currentBalance, hideBalances, true)}
+                    </span>
+                    {acc.lockedReserveBalance > 0 && (
+                      <p className="text-[10px] hm-text-muted">
+                        Locked {formatINR(acc.lockedReserveBalance, hideBalances)} · Total {formatINR(acc.grossBalance, hideBalances)}
+                      </p>
+                    )}
+                  </div>
                   <div className="flex items-center">
                     <AccountActionsMenu
                       account={acc}
@@ -522,7 +530,11 @@ export default function AccountsView({
                 />
               </label>
               <label className="text-[10px] font-bold uppercase hm-text-muted">
-                {editingAccount.type === 'credit' ? 'Current outstanding balance' : 'Current balance'}
+                {editingAccount.type === 'credit'
+                  ? 'Current outstanding balance'
+                  : editingAccount.type === 'bank'
+                    ? 'Total bank balance'
+                    : 'Current balance'}
                 <input
                   type="number"
                   step="any"
@@ -532,6 +544,11 @@ export default function AccountsView({
                   onChange={(event) => updateAccountDraft('currentBalance', event.target.value)}
                   className="hm-input mt-1 w-full rounded-lg px-3 py-2 font-mono-num text-xs normal-case"
                 />
+                {editingAccount.type === 'bank' && (
+                  <span className="mt-1 block text-[10px] normal-case">
+                    Includes any reserve amount locked in this account.
+                  </span>
+                )}
               </label>
 
               {editingAccount.type === 'bank' && (

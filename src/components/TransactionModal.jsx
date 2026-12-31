@@ -89,7 +89,8 @@ export default function TransactionModal({
       });
     if (
       editingTx?.isEmergencyReserveWithdrawal &&
-      editingTx.accountId === 'custom_reserve'
+      (editingTx.accountId === 'custom_reserve' ||
+        editingTx.accountId?.startsWith('emergency_reserve:'))
     ) {
       const reserve = emergencyReserves.find(
         (item) => item.id === editingTx.emergencyReserveId,
@@ -98,8 +99,8 @@ export default function TransactionModal({
         (item) => item.id === editingTx.emergencyReserveId,
       )?.balance || 0;
       accounts.push({
-        id: 'custom_reserve',
-        name: editingTx.emergencyReserveSourceName || reserve?.customSourceName || 'Custom location',
+        id: editingTx.accountId,
+        name: reserve?.name || editingTx.emergencyReserveSourceName || 'Emergency reserve',
         type: 'bank',
         isLiquid: true,
         currentBalance: reserveBalance,
@@ -260,6 +261,14 @@ export default function TransactionModal({
         ? Number(editingTx.amount) || 0
         : 0);
     if (
+      ['expense', 'transfer'].includes(type) &&
+      sourceAcc?.isLiquid &&
+      evaluatedAmount > balanceAvailable
+    ) {
+      setErrorMsg('The amount exceeds the available balance after locked reserves.');
+      return;
+    }
+    if (
       ['goal_contrib', 'investment_contrib'].includes(type) &&
       (!sourceAcc?.isLiquid || evaluatedAmount > balanceAvailable)
     ) {
@@ -275,7 +284,9 @@ export default function TransactionModal({
       ? allowedDestinationTabs.find((destination) => destination.id === selectedToAccountId)?.reserve
       : null;
     const isEmergencyReserveContribution = Boolean(selectedReserve);
-    const actualDestinationId = selectedReserve?.sourceAccountId || selectedToAccountId;
+    const actualDestinationId = selectedReserve
+      ? `emergency_reserve:${selectedReserve.id}`
+      : selectedToAccountId;
 
     onSave({
       id: editingTx?.id,
@@ -291,12 +302,16 @@ export default function TransactionModal({
             isEmergencyReserveWithdrawal: true,
             emergencyReserveId: editingTx.emergencyReserveId,
             emergencyReserveSourceName: editingTx.emergencyReserveSourceName || '',
+            emergencyReserveBackingAccountId:
+              editingTx.emergencyReserveBackingAccountId ||
+              emergencyReserves.find((item) => item.id === editingTx.emergencyReserveId)?.sourceAccountId,
           }
         : {}),
       ...(selectedReserve
         ? {
             emergencyReserveId: selectedReserve.id,
             emergencyReserveSourceName: selectedReserve.customSourceName || '',
+            emergencyReserveBackingAccountId: selectedReserve.sourceAccountId,
           }
         : {}),
       categoryId: type === 'transfer'

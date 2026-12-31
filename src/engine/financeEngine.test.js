@@ -69,7 +69,7 @@ test("legacy seed cleanup preserves custom accounts and transaction history", ()
   assert.deepEqual(cleaned.transactions, [transaction]);
 });
 
-test("bank reserve is recorded without locking or double counting bank funds", () => {
+test("bank reserve locks available funds without adding them twice to net worth", () => {
   const state = computeFinancialState({
     accounts: [
       {
@@ -96,12 +96,13 @@ test("bank reserve is recorded without locking or double counting bank funds", (
   });
 
   assert.equal(state.computedAccounts[0].grossBalance, 4000);
-  assert.equal(state.computedAccounts[0].currentBalance, 4000);
+  assert.equal(state.computedAccounts[0].currentBalance, 2800);
+  assert.equal(state.computedAccounts[0].lockedReserveBalance, 1200);
   assert.equal(state.emergencyReserveBalance, 1200);
   assert.equal(state.totalAssets, 4000);
 });
 
-test("multiple named reserves are recorded independently without locking a shared source", () => {
+test("multiple bank reserves share their source balance and expose any shortfall", () => {
   const state = computeFinancialState({
     accounts: [{ id: "bank_main", type: "bank", openingBalance: 1000 }],
     emergencyReserves: [
@@ -111,11 +112,19 @@ test("multiple named reserves are recorded independently without locking a share
   });
 
   assert.deepEqual(
-    state.emergencyReserves.map(({ balance, shortfall }) => ({ balance, shortfall })),
-    [{ balance: 600, shortfall: 0 }, { balance: 500, shortfall: 0 }],
+    state.emergencyReserves.map(({ balance, lockedAmount, shortfall }) => ({
+      balance,
+      lockedAmount,
+      shortfall,
+    })),
+    [
+      { balance: 600, lockedAmount: 600, shortfall: 0 },
+      { balance: 500, lockedAmount: 400, shortfall: 100 },
+    ],
   );
-  assert.equal(state.computedAccounts[0].currentBalance, 1000);
+  assert.equal(state.computedAccounts[0].currentBalance, 0);
   assert.equal(state.emergencyReserveBalance, 1100);
+  assert.equal(state.emergencyReserveShortfall, 100);
   assert.equal(state.totalAssets, 1000);
 });
 
@@ -135,6 +144,23 @@ test("custom-location reserves count as separate assets without requiring a bank
   assert.equal(state.emergencyReserves[0].shortfall, 0);
   assert.equal(state.computedAccounts[0].currentBalance, 1000);
   assert.equal(state.totalAssets, 1250);
+});
+
+test("liquid-fund reserves are locked inside the fund balance instead of added twice", () => {
+  const state = computeFinancialState({
+    liquidMfOpeningBalance: 2000,
+    emergencyReserves: [{
+      id: "reserve_liquid",
+      name: "Liquid reserve",
+      sourceAccountId: "liquid_mf",
+      amount: 500,
+    }],
+  });
+
+  assert.equal(state.liquidMfGrossBalance, 2000);
+  assert.equal(state.liquidMfBalance, 1500);
+  assert.equal(state.emergencyReserves[0].lockedAmount, 500);
+  assert.equal(state.totalAssets, 2000);
 });
 
 test("archived accounts and holdings retain source data but are excluded from current totals", () => {
@@ -180,7 +206,7 @@ test("unmanually updated investment values follow invested amounts", () => {
   assert.equal(state.totalInvestmentValue, 500);
 });
 
-test("reserve transfers route to the configured bank without locking its balance", () => {
+test("reserve contributions credit and lock the tracked destination without double counting", () => {
   const state = computeFinancialState({
     accounts: [
       { id: "cash", type: "cash", openingBalance: 1000 },
@@ -190,8 +216,10 @@ test("reserve transfers route to the configured bank without locking its balance
       id: "reserve_contribution",
       type: "transfer",
       amount: 200,
+      isEmergencyReserveContribution: true,
+      emergencyReserveId: "reserve_default",
       accountId: "cash",
-      toAccountId: "bank_main",
+      toAccountId: "emergency_reserve:reserve_default",
       date: "2026-01-02",
     }],
     emergencyReserve: {
@@ -203,12 +231,68 @@ test("reserve transfers route to the configured bank without locking its balance
 
   assert.equal(state.computedAccounts.find((account) => account.id === "cash").currentBalance, 800);
   assert.equal(state.computedAccounts.find((account) => account.id === "bank_main").grossBalance, 1200);
-  assert.equal(state.computedAccounts.find((account) => account.id === "bank_main").currentBalance, 1200);
+  assert.equal(state.computedAccounts.find((account) => account.id === "bank_main").currentBalance, 1000);
   assert.equal(state.emergencyReserveBalance, 200);
   assert.equal(state.totalAssets, 2000);
 });
 
-test("liquid fund reserve withdrawal transfers value to a bank without double counting", () => {
+test("reserve contributions keep their recorded backing account if its saved location changes", () => {
+  const state = computeFinancialState({
+    accounts: [
+      { id: "cash", type: "cash", openingBalance: 1000 },
+      { id: "bank_a", type: "bank", openingBalance: 1000 },
+      { id: "bank_b", type: "bank", openingBalance: 2000 },
+    ],
+    transactions: [{
+      id: "reserve_contribution",
+      type: "transfer",
+      amount: 200,
+      isEmergencyReserveContribution: true,
+      emergencyReserveId: "reserve_default",
+      emergencyReserveBackingAccountId: "bank_a",
+      accountId: "cash",
+      toAccountId: "emergency_reserve:reserve_default",
+      date: "2026-01-02",
+    }],
+    emergencyReserve: {
+      name: "Rainy Day",
+      sourceAccountId: "bank_b",
+      amount: 200,
+    },
+  });
+
+  assert.equal(state.computedAccounts.find((account) => account.id === "bank_a").grossBalance, 1200);
+  assert.equal(state.computedAccounts.find((account) => account.id === "bank_b").grossBalance, 2000);
+  assert.equal(state.totalAssets, 4000);
+});
+
+test("custom reserve contributions preserve net worth when moved from a tracked account", () => {
+  const state = computeFinancialState({
+    accounts: [{ id: "cash", type: "cash", openingBalance: 1000 }],
+    transactions: [{
+      id: "custom_reserve_contribution",
+      type: "transfer",
+      amount: 200,
+      isEmergencyReserveContribution: true,
+      emergencyReserveId: "reserve_custom",
+      accountId: "cash",
+      toAccountId: "emergency_reserve:reserve_custom",
+      date: "2026-01-02",
+    }],
+    emergencyReserves: [{
+      id: "reserve_custom",
+      name: "Home cash",
+      sourceAccountId: "custom_reserve",
+      customSourceName: "Home",
+      amount: 200,
+    }],
+  });
+
+  assert.equal(state.computedAccounts[0].currentBalance, 800);
+  assert.equal(state.totalAssets, 1000);
+});
+
+test("reserve withdrawal transfers the reserve value to a bank without changing net worth", () => {
   const state = computeFinancialState({
     accounts: [
       {
@@ -222,23 +306,25 @@ test("liquid fund reserve withdrawal transfers value to a bank without double co
     emergencyReserve: {
       name: "Rainy Day",
       sourceAccountId: "liquid_mf",
-      amount: 1500,
+      amount: 500,
     },
     transactions: [
       {
         id: "withdrawal_1",
         type: "transfer",
         amount: 500,
-        accountId: "liquid_mf",
+        isEmergencyReserveWithdrawal: true,
+        emergencyReserveId: "reserve_default",
+        accountId: "emergency_reserve:reserve_default",
         toAccountId: "bank_main",
         date: "2026-01-02",
       },
     ],
   });
 
-  assert.equal(state.emergencyReserveBalance, 1500);
+  assert.equal(state.emergencyReserveBalance, 500);
   assert.equal(state.liquidMfGrossBalance, 1500);
-  assert.equal(state.liquidMfBalance, 1500);
+  assert.equal(state.liquidMfBalance, 1000);
   assert.equal(state.computedAccounts[0].currentBalance, 1500);
   assert.equal(state.totalAssets, 3000);
 });
