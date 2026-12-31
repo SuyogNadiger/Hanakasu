@@ -119,6 +119,24 @@ test("multiple named reserves share a source balance without double counting", (
   assert.equal(state.totalAssets, 1000);
 });
 
+test("custom-location reserves count as separate assets without requiring a bank source", () => {
+  const state = computeFinancialState({
+    accounts: [{ id: "bank_main", type: "bank", openingBalance: 1000 }],
+    emergencyReserves: [{
+      id: "reserve_cash_box",
+      name: "Cash reserve",
+      sourceAccountId: "custom_reserve",
+      customSourceName: "Home safe",
+      amount: 250,
+    }],
+  });
+
+  assert.equal(state.emergencyReserves[0].balance, 250);
+  assert.equal(state.emergencyReserves[0].shortfall, 0);
+  assert.equal(state.computedAccounts[0].currentBalance, 1000);
+  assert.equal(state.totalAssets, 1250);
+});
+
 test("archived accounts and holdings retain source data but are excluded from current totals", () => {
   const data = {
     accounts: [

@@ -76,7 +76,7 @@ export default function TransactionModal({
   // - Income & Transfer: Banks & Cash ONLY (No Credit Card, No Liquid MF)
   // - Expense: Banks, Cash & Credit Card (No Liquid MF)
   const allowedSourceAccounts = useMemo(() => {
-    return computedAccounts
+    const accounts = computedAccounts
       .filter(acc => {
         if (acc.type === 'liquid_mf') return false;
         if (
@@ -86,8 +86,26 @@ export default function TransactionModal({
           return false;
         }
         return true;
-      })
-      .sort((first, second) => {
+      });
+    if (
+      editingTx?.isEmergencyReserveWithdrawal &&
+      editingTx.accountId === 'custom_reserve'
+    ) {
+      const reserve = emergencyReserves.find(
+        (item) => item.id === editingTx.emergencyReserveId,
+      );
+      const reserveBalance = reserveBalances.find(
+        (item) => item.id === editingTx.emergencyReserveId,
+      )?.balance || 0;
+      accounts.push({
+        id: 'custom_reserve',
+        name: editingTx.emergencyReserveSourceName || reserve?.customSourceName || 'Custom location',
+        type: 'bank',
+        isLiquid: true,
+        currentBalance: reserveBalance,
+      });
+    }
+    return accounts.sort((first, second) => {
         if (first.type === 'cash' || second.type === 'cash') {
           return Number(first.type === 'cash') - Number(second.type === 'cash');
         }
@@ -95,14 +113,14 @@ export default function TransactionModal({
         if (second.id === primaryAccountId) return 1;
         return 0;
       });
-  }, [computedAccounts, type, primaryAccountId]);
+  }, [computedAccounts, type, primaryAccountId, editingTx, emergencyReserves, reserveBalances]);
 
   const selectedAccountId = allowedSourceAccounts.some(acc => acc.id === accountId)
     ? accountId
     : editingTx
       ? ''
       : allowedSourceAccounts[0]?.id || '';
-  const selectedSourceAccount = computedAccounts.find(
+  const selectedSourceAccount = allowedSourceAccounts.find(
     (account) => account.id === selectedAccountId,
   );
 
@@ -145,6 +163,7 @@ export default function TransactionModal({
       ((type === 'goal_contrib' && editingTx.goalId) ||
         (type === 'investment_contrib' && editingTx.linkedInvestmentId)),
   );
+  const isReserveWithdrawalEdit = Boolean(editingTx?.isEmergencyReserveWithdrawal);
   const magicParsed = useMemo(
     () => smartParseMagicInput(magicInput, categories, computedAccounts, primaryAccountId),
     [magicInput, categories, computedAccounts, primaryAccountId],
@@ -232,7 +251,7 @@ export default function TransactionModal({
       return;
     }
 
-    const sourceAcc = computedAccounts.find(a => a.id === selectedAccountId);
+    const sourceAcc = allowedSourceAccounts.find(a => a.id === selectedAccountId);
     const destObj = allowedDestinationTabs.find(d => d.id === selectedToAccountId);
     const balanceAvailable =
       (Number(sourceAcc?.currentBalance) || 0) +
@@ -276,7 +295,19 @@ export default function TransactionModal({
       accountId: selectedAccountId,
       toAccountId: type === 'transfer' ? actualDestinationId : null,
       isEmergencyReserveContribution,
-      ...(selectedReserve ? { emergencyReserveId: selectedReserve.id } : {}),
+      ...(editingTx?.isEmergencyReserveWithdrawal && type === 'transfer'
+        ? {
+            isEmergencyReserveWithdrawal: true,
+            emergencyReserveId: editingTx.emergencyReserveId,
+            emergencyReserveSourceName: editingTx.emergencyReserveSourceName || '',
+          }
+        : {}),
+      ...(selectedReserve
+        ? {
+            emergencyReserveId: selectedReserve.id,
+            emergencyReserveSourceName: selectedReserve.customSourceName || '',
+          }
+        : {}),
       categoryId: type === 'transfer'
         ? 'transfer'
         : isLinkedContributionEdit
@@ -284,12 +315,16 @@ export default function TransactionModal({
           : activeCategoryObj.id,
       subcategory:
         type === 'transfer'
-          ? isEmergencyReserveContribution
+          ? editingTx?.isEmergencyReserveWithdrawal
+            ? editingTx.subcategory || 'Reserve Withdrawal'
+            : isEmergencyReserveContribution
             ? 'Emergency Reserve Contribution'
             : 'Account Transfer'
           : subcategory,
       paymentMethod:
-        sourceAcc?.type === 'credit'
+        editingTx?.isEmergencyReserveWithdrawal
+          ? editingTx.paymentMethod || 'Net Banking'
+          : sourceAcc?.type === 'credit'
           ? 'Credit Card'
           : sourceAcc?.type === 'cash'
           ? 'Cash'
@@ -341,6 +376,10 @@ export default function TransactionModal({
             <p className="rounded-xl border hm-border hm-elevated px-3 py-2.5 text-xs font-semibold">
               {type === 'goal_contrib' ? 'Goal contribution' : 'Investment contribution'} ·
               linked total updates when you save
+            </p>
+          ) : isReserveWithdrawalEdit ? (
+            <p className="rounded-xl border hm-border hm-elevated px-3 py-2.5 text-xs font-semibold">
+              Reserve withdrawal · transaction type stays Transfer
             </p>
           ) : (
             <div className="grid grid-cols-3 p-1 rounded-xl border hm-elevated hm-border font-bold">

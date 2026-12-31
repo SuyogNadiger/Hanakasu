@@ -908,22 +908,29 @@ export function computeFinancialState(
     : [{ id: "reserve_default", ...emergencyReserve }];
   const reservedBySource = new Map();
   const computedReserves = reserveConfigs.map((reserve, index) => {
+    const configuredAmount = Math.max(0, Number(reserve.amount) || 0);
+    const isCustomSource = reserve.sourceAccountId === "custom_reserve";
     const sourceAccount =
-      reserve.sourceAccountId === "liquid_mf"
+      reserve.sourceAccountId === "liquid_mf" || isCustomSource
         ? null
         : accountMap[reserve.sourceAccountId];
     const sourceBalance = Math.max(
       0,
-      reserve.sourceAccountId === "liquid_mf"
-        ? liquidMfGrossBalance
-        : sourceAccount?.grossBalance || 0,
+      isCustomSource
+        ? configuredAmount
+        : reserve.sourceAccountId === "liquid_mf"
+          ? liquidMfGrossBalance
+          : sourceAccount?.grossBalance || 0,
     );
-    const sourceKey = reserve.sourceAccountId || "liquid_mf";
-    const alreadyReserved = reservedBySource.get(sourceKey) || 0;
-    const availableBalance = Math.max(0, sourceBalance - alreadyReserved);
-    const configuredAmount = Math.max(0, Number(reserve.amount) || 0);
+    const sourceKey = isCustomSource
+      ? null
+      : reserve.sourceAccountId || "liquid_mf";
+    const alreadyReserved = sourceKey ? reservedBySource.get(sourceKey) || 0 : 0;
+    const availableBalance = isCustomSource
+      ? configuredAmount
+      : Math.max(0, sourceBalance - alreadyReserved);
     const balance = Math.min(configuredAmount, availableBalance);
-    reservedBySource.set(sourceKey, alreadyReserved + balance);
+    if (sourceKey) reservedBySource.set(sourceKey, alreadyReserved + balance);
     return {
       ...reserve,
       id: reserve.id || `reserve_${index}`,

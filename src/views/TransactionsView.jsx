@@ -74,8 +74,15 @@ export default function TransactionsView({
   const [numPeople, setNumPeople] = useState(2);
   const [friendShares, setFriendShares] = useState([{ name: 'Person 1', amount: '' }]);
 
-  const getAccount = (id) => {
+  const getAccount = (id, reserveId, customSourceName) => {
     if (id === 'liquid_mf') return { name: 'Liquid MF (Savings)', brand: 'liquid' };
+    if (id === 'custom_reserve') {
+      const reserve = data.emergencyReserves?.find((item) => item.id === reserveId);
+      return {
+        name: customSourceName || reserve?.customSourceName || 'Custom location',
+        brand: 'bank',
+      };
+    }
     if (id === 'emergency_reserve') {
       return {
         name: data.emergencyReserve?.name || 'Emergency Reserve',
@@ -96,6 +103,7 @@ export default function TransactionsView({
     const hasAccount = (id) =>
       id === 'liquid_mf' ||
       id === 'emergency_reserve' ||
+      id === 'custom_reserve' ||
       knownAccountIds.has(id);
 
     return new Set(
@@ -218,7 +226,6 @@ export default function TransactionsView({
       .sort(compareTransactionsByDateTimeDesc);
     const rows = exportTransactions.map((tx) => {
       const category = getCategory(tx.categoryId)?.name || tx.type;
-      const destination = tx.toAccountId ? getAccount(tx.toAccountId).name : '';
       return [
         tx.date,
         tx.time || '',
@@ -226,8 +233,10 @@ export default function TransactionsView({
         category,
         tx.subcategory || '',
         tx.description || '',
-        getAccount(tx.accountId).name,
-        destination,
+        getAccount(tx.accountId, tx.emergencyReserveId, tx.emergencyReserveSourceName).name,
+        tx.toAccountId
+          ? getAccount(tx.toAccountId, tx.emergencyReserveId, tx.emergencyReserveSourceName).name
+          : '',
         `INR ${Number(tx.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
         tx.paymentMethod || '',
         tx.starred ? 'Yes' : 'No',
@@ -475,8 +484,10 @@ export default function TransactionsView({
                 <div className="space-y-1.5">
                   {dayTxs.map(tx => {
                     const cat = getCategory(tx.categoryId);
-                    const acc = getAccount(tx.accountId);
-                    const toAcc = tx.toAccountId ? getAccount(tx.toAccountId) : null;
+                    const acc = getAccount(tx.accountId, tx.emergencyReserveId, tx.emergencyReserveSourceName);
+                    const toAcc = tx.toAccountId
+                      ? getAccount(tx.toAccountId, tx.emergencyReserveId, tx.emergencyReserveSourceName)
+                      : null;
                     const isPos = tx.type === 'income';
                     const isTransfer = tx.type === 'transfer' || tx.type === 'cc_bill_payment';
 

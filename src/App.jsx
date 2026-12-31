@@ -161,6 +161,31 @@ function normalizeAppData(parsed, user) {
   };
 }
 
+function adjustEmergencyReserves(reserves, oldTransaction, newTransaction) {
+  const reserveIdFor = (transaction) =>
+    transaction?.emergencyReserveId ||
+    reserves.find((reserve) => reserve.id === "reserve_default")?.id ||
+    reserves[0]?.id;
+  const effectFor = (transaction, reserveId) => {
+    if (!transaction || reserveIdFor(transaction) !== reserveId) return 0;
+    const amount = Number(transaction.amount) || 0;
+    return (transaction.isEmergencyReserveContribution ? amount : 0) -
+      (transaction.isEmergencyReserveWithdrawal ? amount : 0);
+  };
+
+  return reserves.map((reserve) => {
+    const delta =
+      effectFor(newTransaction, reserve.id) -
+      effectFor(oldTransaction, reserve.id);
+    return delta
+      ? {
+          ...reserve,
+          amount: Math.max(0, Number((Number(reserve.amount || 0) + delta).toFixed(2))),
+        }
+      : reserve;
+  });
+}
+
 function createDefaultUserData(user) {
   const accountName =
     user.displayName || user.email?.split("@")[0] || "User";
@@ -817,24 +842,11 @@ export default function App({ user, onSignOut }) {
       const updated = previousTransaction
         ? prev.transactions.map((t) => (t.id === transaction.id ? transaction : t))
         : [transaction, ...prev.transactions];
-      const reserveIdFor = (tx, reserves) =>
-        tx?.emergencyReserveId ||
-        reserves.find((reserve) => reserve.id === "reserve_default")?.id ||
-        reserves[0]?.id;
-      const updatedReserves = (prev.emergencyReserves || []).map((reserve) => {
-        const reserveDelta =
-          (transaction.isEmergencyReserveContribution &&
-          reserve.id === reserveIdFor(transaction, prev.emergencyReserves || [])
-            ? Number(transaction.amount) || 0
-            : 0) -
-          (previousTransaction?.isEmergencyReserveContribution &&
-          reserve.id === reserveIdFor(previousTransaction, prev.emergencyReserves || [])
-            ? Number(previousTransaction.amount) || 0
-            : 0);
-        return reserveDelta
-          ? { ...reserve, amount: Math.max(0, Number((Number(reserve.amount || 0) + reserveDelta).toFixed(2))) }
-          : reserve;
-      });
+      const updatedReserves = adjustEmergencyReserves(
+        prev.emergencyReserves || [],
+        previousTransaction,
+        transaction,
+      );
       return applyLinkedContributionChange({
         ...prev,
         transactions: updated,
@@ -915,17 +927,15 @@ export default function App({ user, onSignOut }) {
     if (!target) return;
     setLastDeletedTx(target);
     updateLocalData((prev) => {
-      const reserves = target.isEmergencyReserveContribution
-        ? (prev.emergencyReserves || []).map((reserve) =>
-            reserve.id === (target.emergencyReserveId || prev.emergencyReserves?.[0]?.id)
-              ? { ...reserve, amount: Math.max(0, Number((Number(reserve.amount || 0) - Number(target.amount || 0)).toFixed(2))) }
-              : reserve,
-          )
-        : prev.emergencyReserves;
+      const reserves = adjustEmergencyReserves(
+        prev.emergencyReserves || [],
+        target,
+        null,
+      );
       return applyLinkedContributionChange({
         ...prev,
         transactions: prev.transactions.filter((t) => t.id !== id),
-        ...(target.isEmergencyReserveContribution
+        ...(target.isEmergencyReserveContribution || target.isEmergencyReserveWithdrawal
           ? { emergencyReserves: reserves, emergencyReserve: reserves[0] || prev.emergencyReserve }
           : {}),
       }, target, null);
@@ -941,17 +951,15 @@ export default function App({ user, onSignOut }) {
     if (!lastDeletedTx) return;
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
     updateLocalData((prev) => {
-      const reserves = lastDeletedTx.isEmergencyReserveContribution
-        ? (prev.emergencyReserves || []).map((reserve) =>
-            reserve.id === (lastDeletedTx.emergencyReserveId || prev.emergencyReserves?.[0]?.id)
-              ? { ...reserve, amount: Number((Number(reserve.amount || 0) + Number(lastDeletedTx.amount || 0)).toFixed(2)) }
-              : reserve,
-          )
-        : prev.emergencyReserves;
+      const reserves = adjustEmergencyReserves(
+        prev.emergencyReserves || [],
+        null,
+        lastDeletedTx,
+      );
       return applyLinkedContributionChange({
         ...prev,
         transactions: [lastDeletedTx, ...prev.transactions],
-        ...(lastDeletedTx.isEmergencyReserveContribution
+        ...(lastDeletedTx.isEmergencyReserveContribution || lastDeletedTx.isEmergencyReserveWithdrawal
           ? { emergencyReserves: reserves, emergencyReserve: reserves[0] || prev.emergencyReserve }
           : {}),
       }, null, lastDeletedTx);
@@ -1026,13 +1034,21 @@ export default function App({ user, onSignOut }) {
 
   const handleUpdateEmergencyReserve = (reserve) => {
     const amount = Number(reserve.amount);
-    if (!reserve.name?.trim() || !Number.isFinite(amount) || amount < 0) {
-      alert("Enter a reserve name and a valid non-negative amount.");
+    const isCustomSource = reserve.sourceAccountId === "custom_reserve";
+    const customSourceName = reserve.customSourceName?.trim() || "";
+    if (
+      !reserve.name?.trim() ||
+      !Number.isFinite(amount) ||
+      amount < 0 ||
+      (isCustomSource && !customSourceName)
+    ) {
+      alert("Enter a reserve name, valid amount, and custom location when selected.");
       return false;
     }
 
-    const sourceBalance =
-      reserve.sourceAccountId === "liquid_mf"
+    const sourceBalance = isCustomSource
+      ? null
+      : reserve.sourceAccountId === "liquid_mf"
         ? finState.liquidMfGrossBalance
         : finState.computedAccounts.find(
             (account) =>
@@ -1040,10 +1056,14 @@ export default function App({ user, onSignOut }) {
           )?.grossBalance;
     const otherReservedInSource = (finState.emergencyReserves || [])
       .filter((item) =>
+        !isCustomSource &&
         item.id !== reserve.id && item.sourceAccountId === reserve.sourceAccountId,
       )
       .reduce((sum, item) => sum + Number(item.amount || 0), 0);
-    if (sourceBalance === undefined || amount + otherReservedInSource > sourceBalance) {
+    if (
+      !isCustomSource &&
+      (sourceBalance === undefined || amount + otherReservedInSource > sourceBalance)
+    ) {
       alert("The reserve cannot exceed the balance in its selected source.");
       return false;
     }
@@ -1053,6 +1073,7 @@ export default function App({ user, onSignOut }) {
         id: reserve.id || `reserve_${Date.now()}`,
         name: reserve.name.trim(),
         sourceAccountId: reserve.sourceAccountId,
+        customSourceName: isCustomSource ? customSourceName : "",
         amount,
       };
       const reserves = (prev.emergencyReserves || []).some((item) => item.id === nextReserve.id)
@@ -1090,6 +1111,12 @@ export default function App({ user, onSignOut }) {
             id: `tx_reserve_${Date.now()}`,
             type: "transfer",
             amount: withdrawal,
+            isEmergencyReserveWithdrawal: true,
+            emergencyReserveId: reserveId,
+            emergencyReserveSourceName:
+              sourceAccountId === "custom_reserve"
+                ? reserve.customSourceName || ""
+                : "",
             date: getTodayISO(),
             time: new Date().toLocaleTimeString("en-IN", {
               hour: "2-digit",

@@ -24,9 +24,11 @@ export default function ReportsView({
     id: '',
     name: '',
     sourceAccountId: 'liquid_mf',
+    customSourceName: '',
     amount: '',
   });
   const [withdrawalAmount, setWithdrawalAmount] = useState('');
+  const [additionalReserveAmount, setAdditionalReserveAmount] = useState('0');
   const bankAccounts = finState.computedAccounts.filter((account) => account.type === 'bank');
   const activeInvestments = (data.investments || []).filter((investment) => !investment.isArchived);
   const archivedInvestments = (data.investments || []).filter((investment) => investment.isArchived);
@@ -68,13 +70,16 @@ export default function ReportsView({
     : preferredSipAccount?.id || '';
   const reserveDraftSourceIsAvailable =
     reserveDraft.sourceAccountId === 'liquid_mf' ||
+    reserveDraft.sourceAccountId === 'custom_reserve' ||
     bankAccounts.some((account) => account.id === reserveDraft.sourceAccountId);
   const selectedReserveState = finState.emergencyReserves?.find(
     (reserve) => reserve.id === selectedReserveId,
   );
-  const sourceNameFor = (sourceId) => sourceId === 'liquid_mf'
+  const sourceNameFor = (reserve) => reserve.sourceAccountId === 'custom_reserve'
+    ? reserve.customSourceName || 'Custom location'
+    : reserve.sourceAccountId === 'liquid_mf'
     ? 'Liquid fund'
-    : (data.accounts || []).find((account) => account.id === sourceId)?.name || 'Unavailable source';
+    : (data.accounts || []).find((account) => account.id === reserve.sourceAccountId)?.name || 'Unavailable source';
 
   const openReserveAction = (mode) => {
     const reserve = reserveList[0];
@@ -87,6 +92,7 @@ export default function ReportsView({
       amount: '',
     });
     setWithdrawalAmount('');
+    setAdditionalReserveAmount('0');
     setReserveSettingsOpen(true);
   };
 
@@ -174,7 +180,7 @@ export default function ReportsView({
                 <BrandLogo brand="liquid" size={32} />
                 <div className="min-w-0">
                   <p className="truncate text-sm font-extrabold">{reserve.name || 'Emergency Reserve'}</p>
-                  <p className="text-[11px] hm-text-muted">Saved in {sourceNameFor(reserve.sourceAccountId)}</p>
+                  <p className="text-[11px] hm-text-muted">Saved in {sourceNameFor(reserve)}</p>
                   {reserveState?.shortfall > 0 && (
                     <p className="text-[10px] text-amber-500">
                       Short by {formatINR(reserveState.shortfall, hideBalances)}
@@ -230,7 +236,8 @@ export default function ReportsView({
                 </button>
                 <button type="button" onClick={() => {
                   setReserveMode('create');
-                  setReserveDraft({ id: '', name: '', sourceAccountId: 'liquid_mf', amount: '' });
+                  setReserveDraft({ id: '', name: '', sourceAccountId: 'liquid_mf', customSourceName: '', amount: '' });
+                  setAdditionalReserveAmount('0');
                 }} className="min-h-11 rounded-xl hm-btn-primary px-3 py-2 text-xs font-bold">
                   <Plus size={14} className="mr-1.5 inline" /> Create reserve
                 </button>
@@ -246,7 +253,10 @@ export default function ReportsView({
                     const id = event.target.value;
                     setSelectedReserveId(id);
                     const reserve = reserveList.find((item) => item.id === id);
-                    if (reserve) setReserveDraft({ ...reserve });
+                    if (reserve) {
+                      setReserveDraft({ ...reserve });
+                      setAdditionalReserveAmount('0');
+                    }
                   }}
                   className="hm-input mt-1 min-h-11 w-full rounded-lg px-2.5 py-2 text-xs normal-case"
                 >
@@ -261,7 +271,8 @@ export default function ReportsView({
               <form
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (onUpdateEmergencyReserve(reserveDraft)) setReserveSettingsOpen(false);
+                  const amount = Number(reserveDraft.amount) + Number(additionalReserveAmount || 0);
+                  if (onUpdateEmergencyReserve({ ...reserveDraft, amount })) setReserveSettingsOpen(false);
                 }}
                 className="grid grid-cols-1 gap-3 border-t hm-border pt-4 sm:grid-cols-2"
               >
@@ -275,12 +286,39 @@ export default function ReportsView({
                     {!reserveDraftSourceIsAvailable && <option value={reserveDraft.sourceAccountId} disabled>Saved source unavailable — choose a valid source</option>}
                     <option value="liquid_mf">Liquid fund</option>
                     {bankAccounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
+                    <option value="custom_reserve">Other / custom location</option>
                   </select>
                 </label>
+                {reserveDraft.sourceAccountId === 'custom_reserve' && (
+                  <label className="text-xs font-bold hm-text-muted">
+                    Custom location name
+                    <input
+                      required
+                      value={reserveDraft.customSourceName || ''}
+                      onChange={(event) => setReserveDraft({ ...reserveDraft, customSourceName: event.target.value })}
+                      placeholder="e.g. Cash at home, another wallet"
+                      className="hm-input mt-1 min-h-11 w-full rounded-lg px-2.5 py-2 text-xs normal-case"
+                    />
+                  </label>
+                )}
                 <label className="text-xs font-bold hm-text-muted">
-                  Amount to lock
-                  <input required type="number" min="0" step="0.01" value={reserveDraft.amount} onChange={(event) => setReserveDraft({ ...reserveDraft, amount: event.target.value })} className="hm-input mt-1 min-h-11 w-full rounded-lg px-2.5 py-2 text-xs normal-case" />
+                  {reserveMode === 'edit' ? 'Existing reserve amount' : 'Starting reserve amount'}
+                  <input required type="number" min="0" step="0.01" value={reserveDraft.amount ?? 0} onChange={(event) => setReserveDraft({ ...reserveDraft, amount: event.target.value })} className="hm-input mt-1 min-h-11 w-full rounded-lg px-2.5 py-2 text-xs normal-case" />
                 </label>
+                {reserveMode === 'edit' && (
+                  <label className="text-xs font-bold hm-text-muted">
+                    Add to existing amount
+                    <input type="number" min="0" step="0.01" value={additionalReserveAmount} onChange={(event) => setAdditionalReserveAmount(event.target.value)} className="hm-input mt-1 min-h-11 w-full rounded-lg px-2.5 py-2 text-xs normal-case" />
+                    <span className="mt-1 block text-[10px] font-normal normal-case">
+                      Saved total: {formatINR((Number(reserveDraft.amount) || 0) + (Number(additionalReserveAmount) || 0), hideBalances)}
+                    </span>
+                  </label>
+                )}
+                {reserveDraft.sourceAccountId === 'custom_reserve' && (
+                  <p className="text-[11px] hm-text-muted sm:col-span-2">
+                    Custom locations are tracked as reserve assets. Enter the existing amount you hold there.
+                  </p>
+                )}
                 <button type="submit" className="min-h-11 self-end rounded-lg hm-btn-primary px-3 py-2 text-xs font-bold">
                   {reserveMode === 'create' ? 'Create reserve' : 'Save changes'}
                 </button>
