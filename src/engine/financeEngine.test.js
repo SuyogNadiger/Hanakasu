@@ -69,7 +69,7 @@ test("legacy seed cleanup preserves custom accounts and transaction history", ()
   assert.deepEqual(cleaned.transactions, [transaction]);
 });
 
-test("bank reserve is removed from spendable balance but counted once in net worth", () => {
+test("bank reserve is recorded without locking or double counting bank funds", () => {
   const state = computeFinancialState({
     accounts: [
       {
@@ -96,12 +96,12 @@ test("bank reserve is removed from spendable balance but counted once in net wor
   });
 
   assert.equal(state.computedAccounts[0].grossBalance, 4000);
-  assert.equal(state.computedAccounts[0].currentBalance, 2800);
+  assert.equal(state.computedAccounts[0].currentBalance, 4000);
   assert.equal(state.emergencyReserveBalance, 1200);
   assert.equal(state.totalAssets, 4000);
 });
 
-test("multiple named reserves share a source balance without double counting", () => {
+test("multiple named reserves are recorded independently without locking a shared source", () => {
   const state = computeFinancialState({
     accounts: [{ id: "bank_main", type: "bank", openingBalance: 1000 }],
     emergencyReserves: [
@@ -112,10 +112,10 @@ test("multiple named reserves share a source balance without double counting", (
 
   assert.deepEqual(
     state.emergencyReserves.map(({ balance, shortfall }) => ({ balance, shortfall })),
-    [{ balance: 600, shortfall: 0 }, { balance: 400, shortfall: 100 }],
+    [{ balance: 600, shortfall: 0 }, { balance: 500, shortfall: 0 }],
   );
-  assert.equal(state.computedAccounts[0].currentBalance, 0);
-  assert.equal(state.emergencyReserveBalance, 1000);
+  assert.equal(state.computedAccounts[0].currentBalance, 1000);
+  assert.equal(state.emergencyReserveBalance, 1100);
   assert.equal(state.totalAssets, 1000);
 });
 
@@ -180,7 +180,7 @@ test("unmanually updated investment values follow invested amounts", () => {
   assert.equal(state.totalInvestmentValue, 500);
 });
 
-test("reserve transfers route to the configured bank and lock the transferred amount", () => {
+test("reserve transfers route to the configured bank without locking its balance", () => {
   const state = computeFinancialState({
     accounts: [
       { id: "cash", type: "cash", openingBalance: 1000 },
@@ -203,7 +203,7 @@ test("reserve transfers route to the configured bank and lock the transferred am
 
   assert.equal(state.computedAccounts.find((account) => account.id === "cash").currentBalance, 800);
   assert.equal(state.computedAccounts.find((account) => account.id === "bank_main").grossBalance, 1200);
-  assert.equal(state.computedAccounts.find((account) => account.id === "bank_main").currentBalance, 1000);
+  assert.equal(state.computedAccounts.find((account) => account.id === "bank_main").currentBalance, 1200);
   assert.equal(state.emergencyReserveBalance, 200);
   assert.equal(state.totalAssets, 2000);
 });
@@ -238,7 +238,7 @@ test("liquid fund reserve withdrawal transfers value to a bank without double co
 
   assert.equal(state.emergencyReserveBalance, 1500);
   assert.equal(state.liquidMfGrossBalance, 1500);
-  assert.equal(state.liquidMfBalance, 0);
+  assert.equal(state.liquidMfBalance, 1500);
   assert.equal(state.computedAccounts[0].currentBalance, 1500);
   assert.equal(state.totalAssets, 3000);
 });

@@ -1046,28 +1046,6 @@ export default function App({ user, onSignOut }) {
       return false;
     }
 
-    const sourceBalance = isCustomSource
-      ? null
-      : reserve.sourceAccountId === "liquid_mf"
-        ? finState.liquidMfGrossBalance
-        : finState.computedAccounts.find(
-            (account) =>
-              account.id === reserve.sourceAccountId && account.type === "bank",
-          )?.grossBalance;
-    const otherReservedInSource = (finState.emergencyReserves || [])
-      .filter((item) =>
-        !isCustomSource &&
-        item.id !== reserve.id && item.sourceAccountId === reserve.sourceAccountId,
-      )
-      .reduce((sum, item) => sum + Number(item.amount || 0), 0);
-    if (
-      !isCustomSource &&
-      (sourceBalance === undefined || amount + otherReservedInSource > sourceBalance)
-    ) {
-      alert("The reserve cannot exceed the balance in its selected source.");
-      return false;
-    }
-
     updateLocalData((prev) => {
       const nextReserve = {
         id: reserve.id || `reserve_${Date.now()}`,

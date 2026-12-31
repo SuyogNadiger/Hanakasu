@@ -28,7 +28,6 @@ export default function ReportsView({
     amount: '',
   });
   const [withdrawalAmount, setWithdrawalAmount] = useState('');
-  const [additionalReserveAmount, setAdditionalReserveAmount] = useState('0');
   const bankAccounts = finState.computedAccounts.filter((account) => account.type === 'bank');
   const activeInvestments = (data.investments || []).filter((investment) => !investment.isArchived);
   const archivedInvestments = (data.investments || []).filter((investment) => investment.isArchived);
@@ -92,7 +91,6 @@ export default function ReportsView({
       amount: '',
     });
     setWithdrawalAmount('');
-    setAdditionalReserveAmount('0');
     setReserveSettingsOpen(true);
   };
 
@@ -157,8 +155,8 @@ export default function ReportsView({
       <section className="space-y-3 rounded-2xl border hm-surface hm-border p-4">
         <div className="flex items-center justify-between gap-3 border-b hm-border pb-3">
           <div>
-            <h2 className="text-sm font-extrabold uppercase tracking-wider">Locked reserve</h2>
-            <p className="text-[11px] hm-text-muted">Excluded from spendable balances</p>
+            <h2 className="text-sm font-extrabold uppercase tracking-wider">Emergency reserves</h2>
+            <p className="text-[11px] hm-text-muted">Current balances you have recorded</p>
           </div>
           <button
             type="button"
@@ -181,11 +179,6 @@ export default function ReportsView({
                 <div className="min-w-0">
                   <p className="truncate text-sm font-extrabold">{reserve.name || 'Emergency Reserve'}</p>
                   <p className="text-[11px] hm-text-muted">Saved in {sourceNameFor(reserve)}</p>
-                  {reserveState?.shortfall > 0 && (
-                    <p className="text-[10px] text-amber-500">
-                      Short by {formatINR(reserveState.shortfall, hideBalances)}
-                    </p>
-                  )}
                 </div>
               </div>
               <span className="shrink-0 font-mono-num text-sm font-extrabold">
@@ -195,7 +188,7 @@ export default function ReportsView({
           );
         })}
         <div className="flex justify-between border-t hm-border pt-3 text-xs font-bold">
-          <span>Total locked</span>
+          <span>Total reserve</span>
           <span className="font-mono-num">{formatINR(emergencyReserveBalance, hideBalances, true)}</span>
         </div>
       </section>
@@ -213,7 +206,7 @@ export default function ReportsView({
           <div className="max-h-[90vh] w-full max-w-2xl space-y-5 overflow-y-auto rounded-2xl border hm-surface hm-border p-5 shadow-2xl">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-sm font-extrabold uppercase tracking-wider">Locked reserve</h2>
+                <h2 className="text-sm font-extrabold uppercase tracking-wider">Emergency reserves</h2>
                 <p className="mt-1 text-[11px] hm-text-muted">Manage named reserves and withdrawals.</p>
               </div>
               <button
@@ -237,7 +230,6 @@ export default function ReportsView({
                 <button type="button" onClick={() => {
                   setReserveMode('create');
                   setReserveDraft({ id: '', name: '', sourceAccountId: 'liquid_mf', customSourceName: '', amount: '' });
-                  setAdditionalReserveAmount('0');
                 }} className="min-h-11 rounded-xl hm-btn-primary px-3 py-2 text-xs font-bold">
                   <Plus size={14} className="mr-1.5 inline" /> Create reserve
                 </button>
@@ -253,10 +245,7 @@ export default function ReportsView({
                     const id = event.target.value;
                     setSelectedReserveId(id);
                     const reserve = reserveList.find((item) => item.id === id);
-                    if (reserve) {
-                      setReserveDraft({ ...reserve });
-                      setAdditionalReserveAmount('0');
-                    }
+                    if (reserve) setReserveDraft({ ...reserve });
                   }}
                   className="hm-input mt-1 min-h-11 w-full rounded-lg px-2.5 py-2 text-xs normal-case"
                 >
@@ -271,8 +260,10 @@ export default function ReportsView({
               <form
                 onSubmit={(event) => {
                   event.preventDefault();
-                  const amount = Number(reserveDraft.amount) + Number(additionalReserveAmount || 0);
-                  if (onUpdateEmergencyReserve({ ...reserveDraft, amount })) setReserveSettingsOpen(false);
+                  if (onUpdateEmergencyReserve({
+                    ...reserveDraft,
+                    amount: Number(reserveDraft.amount),
+                  })) setReserveSettingsOpen(false);
                 }}
                 className="grid grid-cols-1 gap-3 border-t hm-border pt-4 sm:grid-cols-2"
               >
@@ -302,21 +293,12 @@ export default function ReportsView({
                   </label>
                 )}
                 <label className="text-xs font-bold hm-text-muted">
-                  {reserveMode === 'edit' ? 'Existing reserve amount' : 'Starting reserve amount'}
+                  Existing reserve amount
                   <input required type="number" min="0" step="0.01" value={reserveDraft.amount ?? 0} onChange={(event) => setReserveDraft({ ...reserveDraft, amount: event.target.value })} className="hm-input mt-1 min-h-11 w-full rounded-lg px-2.5 py-2 text-xs normal-case" />
                 </label>
-                {reserveMode === 'edit' && (
-                  <label className="text-xs font-bold hm-text-muted">
-                    Add to existing amount
-                    <input type="number" min="0" step="0.01" value={additionalReserveAmount} onChange={(event) => setAdditionalReserveAmount(event.target.value)} className="hm-input mt-1 min-h-11 w-full rounded-lg px-2.5 py-2 text-xs normal-case" />
-                    <span className="mt-1 block text-[10px] font-normal normal-case">
-                      Saved total: {formatINR((Number(reserveDraft.amount) || 0) + (Number(additionalReserveAmount) || 0), hideBalances)}
-                    </span>
-                  </label>
-                )}
                 {reserveDraft.sourceAccountId === 'custom_reserve' && (
                   <p className="text-[11px] hm-text-muted sm:col-span-2">
-                    Custom locations are tracked as reserve assets. Enter the existing amount you hold there.
+                    Custom locations are tracked as reserve balances. Enter the amount you currently hold there.
                   </p>
                 )}
                 <button type="submit" className="min-h-11 self-end rounded-lg hm-btn-primary px-3 py-2 text-xs font-bold">

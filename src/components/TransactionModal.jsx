@@ -124,7 +124,7 @@ export default function TransactionModal({
     (account) => account.id === selectedAccountId,
   );
 
-  // Transfers can go to another account or the locked emergency reserve.
+  // Transfers can go to another account or a reserve.
   const allowedDestinationTabs = useMemo(() => {
     if (type !== 'transfer') return [];
     const otherBanksAndCash = computedAccounts.filter(
@@ -137,7 +137,7 @@ export default function TransactionModal({
         : [{ id: 'reserve_default', ...emergencyReserve }]).map((reserve) => ({
           id: `reserve:${reserve.id}`,
           name: reserve.name || 'Emergency Reserve',
-          nickname: 'Locked reserve',
+          nickname: 'Reserve',
           brand: 'liquid',
           type: 'emergency_reserve',
           currentBalance: reserveBalances.find((item) => item.id === reserve.id)?.balance ??
@@ -266,15 +266,6 @@ export default function TransactionModal({
       setErrorMsg('Choose a liquid account with enough available balance for this contribution.');
       return;
     }
-    if (
-      ['expense', 'transfer', 'goal_contrib', 'investment_contrib'].includes(type) &&
-      Number(sourceAcc?.reservedAmount) > 0 &&
-      evaluatedAmount > balanceAvailable
-    ) {
-      setErrorMsg('This amount exceeds the spendable balance; the emergency reserve is locked.');
-      return;
-    }
-
     const finalDesc =
       description.trim() ||
       (type === 'transfer'
