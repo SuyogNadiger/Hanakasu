@@ -101,6 +101,24 @@ test("bank reserve is removed from spendable balance but counted once in net wor
   assert.equal(state.totalAssets, 4000);
 });
 
+test("multiple named reserves share a source balance without double counting", () => {
+  const state = computeFinancialState({
+    accounts: [{ id: "bank_main", type: "bank", openingBalance: 1000 }],
+    emergencyReserves: [
+      { id: "reserve_a", name: "Emergency", sourceAccountId: "bank_main", amount: 600 },
+      { id: "reserve_b", name: "Travel", sourceAccountId: "bank_main", amount: 500 },
+    ],
+  });
+
+  assert.deepEqual(
+    state.emergencyReserves.map(({ balance, shortfall }) => ({ balance, shortfall })),
+    [{ balance: 600, shortfall: 0 }, { balance: 400, shortfall: 100 }],
+  );
+  assert.equal(state.computedAccounts[0].currentBalance, 0);
+  assert.equal(state.emergencyReserveBalance, 1000);
+  assert.equal(state.totalAssets, 1000);
+});
+
 test("archived accounts and holdings retain source data but are excluded from current totals", () => {
   const data = {
     accounts: [

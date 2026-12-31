@@ -125,18 +125,31 @@ function normalizeAppData(parsed, user) {
     ...parsedData,
   });
   const normalized = linkLegacyContributionTransactions(cleanedData);
-  const emergencyReserve = parsed?.emergencyReserve
-    ? { ...INITIAL_APP_DATA.emergencyReserve, ...parsed.emergencyReserve }
-    : {
-        name: "Emergency Reserve",
-        sourceAccountId: "liquid_mf",
-        amount: computeFinancialState(normalized, getCurrentMonthKey()).liquidMfBalance,
-      };
+  const emergencyReserves = (Array.isArray(parsed?.emergencyReserves)
+    ? parsed.emergencyReserves
+    : [
+        parsed?.emergencyReserve
+          ? { id: "reserve_default", ...INITIAL_APP_DATA.emergencyReserve, ...parsed.emergencyReserve }
+          : {
+              id: "reserve_default",
+              name: "Emergency Reserve",
+              sourceAccountId: "liquid_mf",
+              amount: computeFinancialState(normalized, getCurrentMonthKey()).liquidMfBalance,
+            },
+      ]).map((reserve, index) => ({
+        ...reserve,
+        id: reserve.id || (index === 0 ? "reserve_default" : `reserve_${index}`),
+      }));
+  const emergencyReserve = emergencyReserves[0] || {
+    ...INITIAL_APP_DATA.emergencyReserve,
+    amount: 0,
+  };
 
   return {
     ...normalized,
     accounts: normalized.accounts.filter((account) => account.type !== "liquid_mf"),
     emergencyReserve,
+    emergencyReserves,
     profile: {
       ...INITIAL_APP_DATA.profile,
       ...(parsed?.profile || {}),
@@ -493,7 +506,7 @@ export default function App({ user, onSignOut }) {
         const remoteNeedsCanonicalSave =
           remoteValue &&
           (hasLegacyFinancialPresets(remoteValue) ||
-            !remoteValue.emergencyReserve ||
+            (!remoteValue.emergencyReserve && !Array.isArray(remoteValue.emergencyReserves)) ||
             serializeSyncData(remoteData.transactions) !==
               serializeSyncData(remoteValue.transactions) ||
             remoteEmailChanged);
@@ -804,25 +817,29 @@ export default function App({ user, onSignOut }) {
       const updated = previousTransaction
         ? prev.transactions.map((t) => (t.id === transaction.id ? transaction : t))
         : [transaction, ...prev.transactions];
-      const reserveDelta =
-        (transaction.isEmergencyReserveContribution ? Number(transaction.amount) || 0 : 0) -
-        (previousTransaction?.isEmergencyReserveContribution
-          ? Number(previousTransaction.amount) || 0
-          : 0);
+      const reserveIdFor = (tx, reserves) =>
+        tx?.emergencyReserveId ||
+        reserves.find((reserve) => reserve.id === "reserve_default")?.id ||
+        reserves[0]?.id;
+      const updatedReserves = (prev.emergencyReserves || []).map((reserve) => {
+        const reserveDelta =
+          (transaction.isEmergencyReserveContribution &&
+          reserve.id === reserveIdFor(transaction, prev.emergencyReserves || [])
+            ? Number(transaction.amount) || 0
+            : 0) -
+          (previousTransaction?.isEmergencyReserveContribution &&
+          reserve.id === reserveIdFor(previousTransaction, prev.emergencyReserves || [])
+            ? Number(previousTransaction.amount) || 0
+            : 0);
+        return reserveDelta
+          ? { ...reserve, amount: Math.max(0, Number((Number(reserve.amount || 0) + reserveDelta).toFixed(2))) }
+          : reserve;
+      });
       return applyLinkedContributionChange({
         ...prev,
         transactions: updated,
-        ...(reserveDelta
-          ? {
-              emergencyReserve: {
-                ...prev.emergencyReserve,
-                amount: Math.max(
-                  0,
-                  Number((Number(prev.emergencyReserve?.amount || 0) + reserveDelta).toFixed(2)),
-                ),
-              },
-            }
-          : {}),
+        emergencyReserves: updatedReserves,
+        emergencyReserve: updatedReserves[0] || prev.emergencyReserve,
       }, previousTransaction, transaction);
     });
     showConfirmation(
@@ -897,21 +914,22 @@ export default function App({ user, onSignOut }) {
     const target = data.transactions.find((t) => t.id === id);
     if (!target) return;
     setLastDeletedTx(target);
-    updateLocalData((prev) => applyLinkedContributionChange({
-      ...prev,
-      transactions: prev.transactions.filter((t) => t.id !== id),
-      ...(target.isEmergencyReserveContribution
-        ? {
-            emergencyReserve: {
-              ...prev.emergencyReserve,
-              amount: Math.max(
-                0,
-                Number((Number(prev.emergencyReserve?.amount || 0) - Number(target.amount || 0)).toFixed(2)),
-              ),
-            },
-          }
-        : {}),
-    }, target, null));
+    updateLocalData((prev) => {
+      const reserves = target.isEmergencyReserveContribution
+        ? (prev.emergencyReserves || []).map((reserve) =>
+            reserve.id === (target.emergencyReserveId || prev.emergencyReserves?.[0]?.id)
+              ? { ...reserve, amount: Math.max(0, Number((Number(reserve.amount || 0) - Number(target.amount || 0)).toFixed(2))) }
+              : reserve,
+          )
+        : prev.emergencyReserves;
+      return applyLinkedContributionChange({
+        ...prev,
+        transactions: prev.transactions.filter((t) => t.id !== id),
+        ...(target.isEmergencyReserveContribution
+          ? { emergencyReserves: reserves, emergencyReserve: reserves[0] || prev.emergencyReserve }
+          : {}),
+      }, target, null);
+    });
 
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
     undoTimerRef.current = setTimeout(() => {
@@ -922,20 +940,22 @@ export default function App({ user, onSignOut }) {
   const handleUndoDelete = () => {
     if (!lastDeletedTx) return;
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
-    updateLocalData((prev) => applyLinkedContributionChange({
-      ...prev,
-      transactions: [lastDeletedTx, ...prev.transactions],
-      ...(lastDeletedTx.isEmergencyReserveContribution
-        ? {
-            emergencyReserve: {
-              ...prev.emergencyReserve,
-              amount: Number(
-                (Number(prev.emergencyReserve?.amount || 0) + Number(lastDeletedTx.amount || 0)).toFixed(2),
-              ),
-            },
-          }
-        : {}),
-    }, null, lastDeletedTx));
+    updateLocalData((prev) => {
+      const reserves = lastDeletedTx.isEmergencyReserveContribution
+        ? (prev.emergencyReserves || []).map((reserve) =>
+            reserve.id === (lastDeletedTx.emergencyReserveId || prev.emergencyReserves?.[0]?.id)
+              ? { ...reserve, amount: Number((Number(reserve.amount || 0) + Number(lastDeletedTx.amount || 0)).toFixed(2)) }
+              : reserve,
+          )
+        : prev.emergencyReserves;
+      return applyLinkedContributionChange({
+        ...prev,
+        transactions: [lastDeletedTx, ...prev.transactions],
+        ...(lastDeletedTx.isEmergencyReserveContribution
+          ? { emergencyReserves: reserves, emergencyReserve: reserves[0] || prev.emergencyReserve }
+          : {}),
+      }, null, lastDeletedTx);
+    });
     setLastDeletedTx(null);
   };
 
@@ -1018,39 +1038,51 @@ export default function App({ user, onSignOut }) {
             (account) =>
               account.id === reserve.sourceAccountId && account.type === "bank",
           )?.grossBalance;
-    if (sourceBalance === undefined || amount > sourceBalance) {
+    const otherReservedInSource = (finState.emergencyReserves || [])
+      .filter((item) =>
+        item.id !== reserve.id && item.sourceAccountId === reserve.sourceAccountId,
+      )
+      .reduce((sum, item) => sum + Number(item.amount || 0), 0);
+    if (sourceBalance === undefined || amount + otherReservedInSource > sourceBalance) {
       alert("The reserve cannot exceed the balance in its selected source.");
       return false;
     }
 
-    updateLocalData((prev) => ({
-      ...prev,
-      emergencyReserve: {
+    updateLocalData((prev) => {
+      const nextReserve = {
+        id: reserve.id || `reserve_${Date.now()}`,
         name: reserve.name.trim(),
         sourceAccountId: reserve.sourceAccountId,
         amount,
-      },
-    }));
-    showConfirmation("Reserve settings saved.");
+      };
+      const reserves = (prev.emergencyReserves || []).some((item) => item.id === nextReserve.id)
+        ? prev.emergencyReserves.map((item) => item.id === nextReserve.id ? nextReserve : item)
+        : [...(prev.emergencyReserves || []), nextReserve];
+      return { ...prev, emergencyReserves: reserves, emergencyReserve: reserves[0] };
+    });
+    showConfirmation(reserve.id ? "Reserve settings saved." : "Reserve created.");
     return true;
   };
 
-  const handleWithdrawEmergencyReserve = (amount, targetAccountId) => {
+  const handleWithdrawEmergencyReserve = (reserveId, amount, targetAccountId) => {
     const withdrawal = Number(amount);
+    const reserve = (data.emergencyReserves || []).find((item) => item.id === reserveId);
+    const availableReserve = finState.emergencyReserves?.find((item) => item.id === reserveId);
     const targetAccount = finState.computedAccounts.find(
       (account) => account.id === targetAccountId && account.type === "bank",
     );
     if (
+      !reserve ||
       !Number.isFinite(withdrawal) ||
       withdrawal <= 0 ||
-      withdrawal > finState.emergencyReserveBalance ||
+      withdrawal > (availableReserve?.balance || 0) ||
       !targetAccount
     ) {
       alert("Enter a valid withdrawal amount and destination bank account.");
       return false;
     }
 
-    const sourceAccountId = data.emergencyReserve.sourceAccountId;
+    const sourceAccountId = reserve.sourceAccountId;
     const transaction =
       sourceAccountId === targetAccountId
         ? null
@@ -1067,25 +1099,26 @@ export default function App({ user, onSignOut }) {
             accountId: sourceAccountId,
             toAccountId: targetAccountId,
             categoryId: "cat_other",
-            subcategory: "Emergency Reserve Withdrawal",
+            subcategory: `${reserve.name} Withdrawal`,
             paymentMethod: "Net Banking",
-            description: `Released ${data.emergencyReserve.name} to ${targetAccount.name}`,
+            description: `Released ${reserve.name} to ${targetAccount.name}`,
             createdAt: Date.now(),
           };
 
-    updateLocalData((prev) => ({
-      ...prev,
-      emergencyReserve: {
-        ...prev.emergencyReserve,
-        amount: Number(
-          Math.max(0, Number(prev.emergencyReserve.amount) - withdrawal).toFixed(2),
-        ),
-      },
-      transactions: transaction
-        ? [transaction, ...prev.transactions]
-        : prev.transactions,
-    }));
-    showConfirmation("Emergency reserve withdrawn.");
+    updateLocalData((prev) => {
+      const reserves = (prev.emergencyReserves || []).map((item) =>
+        item.id === reserveId
+          ? { ...item, amount: Number(Math.max(0, Number(item.amount) - withdrawal).toFixed(2)) }
+          : item,
+      );
+      return {
+        ...prev,
+        emergencyReserves: reserves,
+        emergencyReserve: reserves[0] || prev.emergencyReserve,
+        transactions: transaction ? [transaction, ...prev.transactions] : prev.transactions,
+      };
+    });
+    showConfirmation(`${reserve.name} withdrawn.`);
     return true;
   };
 
@@ -1281,18 +1314,80 @@ export default function App({ user, onSignOut }) {
     openTransactionModal();
   };
 
-  const addSubcategory = (categoryId, subcategory) =>
+  const handleAddCategory = (category) => {
+    const name = category.name?.trim();
+    const subcategories = (category.subcategories || []).map((item) => item.trim());
+    const duplicateName = data.categories.some(
+      (item) => item.type === category.type && item.name.toLowerCase() === name?.toLowerCase(),
+    );
+    const duplicateSubcategory = new Set(subcategories.map((item) => item.toLowerCase())).size !== subcategories.length;
+    if (!name || !["income", "expense"].includes(category.type) || duplicateName || duplicateSubcategory) {
+      alert("Enter a unique category name and valid, non-duplicate subcategories.");
+      return false;
+    }
     updateLocalData((prev) => ({
       ...prev,
-      categories: prev.categories.map((category) =>
-        category.id === categoryId
-          ? {
-              ...category,
-              subcategories: [...(category.subcategories || []), subcategory],
-            }
-          : category,
+      categories: [...prev.categories, { ...category, name, subcategories }],
+    }));
+    showConfirmation("Category created.");
+    return true;
+  };
+
+  const handleUpdateCategory = (categoryId, changes, subcategoryRenames = {}) => {
+    const category = data.categories.find((item) => item.id === categoryId);
+    if (!category) {
+      alert("This category is no longer available.");
+      return false;
+    }
+    const name = changes.name?.trim();
+    const subcategories = (changes.subcategories || []).map((item) => item.trim());
+    const duplicateName = data.categories.some(
+      (item) =>
+        item.id !== categoryId &&
+        item.type === category.type &&
+        item.name.toLowerCase() === name?.toLowerCase(),
+    );
+    const duplicateSubcategory = new Set(subcategories.map((item) => item.toLowerCase())).size !== subcategories.length;
+    if (!name || duplicateName || duplicateSubcategory) {
+      alert("Enter a unique category name and valid, non-duplicate subcategories.");
+      return false;
+    }
+    updateLocalData((prev) => ({
+      ...prev,
+      categories: prev.categories.map((item) =>
+        item.id === categoryId ? { ...item, ...changes, name, subcategories } : item,
+      ),
+      transactions: prev.transactions.map((transaction) => {
+        const hasRename = Object.prototype.hasOwnProperty.call(
+          subcategoryRenames,
+          transaction.subcategory,
+        );
+        return transaction.categoryId === categoryId && hasRename
+          ? { ...transaction, subcategory: subcategoryRenames[transaction.subcategory] }
+          : transaction;
+      }),
+    }));
+    showConfirmation("Category updated.");
+    return true;
+  };
+
+  const addSubcategory = (categoryId, subcategory) => {
+    const category = data.categories.find((item) => item.id === categoryId);
+    const name = subcategory.trim();
+    if (!category || !name) return;
+    if ((category.subcategories || []).some((item) => item.toLowerCase() === name.toLowerCase())) {
+      alert("That subcategory already exists.");
+      return;
+    }
+    updateLocalData((prev) => ({
+      ...prev,
+      categories: prev.categories.map((item) =>
+        item.id === categoryId
+          ? { ...item, subcategories: [...(item.subcategories || []), name] }
+          : item,
       ),
     }));
+  };
 
   // Legacy import/start-fresh handlers removed — auto-import handles it now
 
@@ -1757,6 +1852,9 @@ export default function App({ user, onSignOut }) {
               data={data}
               selectedMonth={selectedMonth}
               hideBalances={data.settings.hideBalances}
+              onChangeMonth={setSelectedMonth}
+              onAddCategory={handleAddCategory}
+              onUpdateCategory={handleUpdateCategory}
             />
           )}
 
@@ -2143,10 +2241,15 @@ export default function App({ user, onSignOut }) {
                 const reader = new FileReader();
                 reader.onload = (ev) => {
                   try {
-                    updateLocalData({
-                      ...INITIAL_APP_DATA,
-                      ...JSON.parse(ev.target.result),
-                    });
+                    updateLocalData(
+                      normalizeAppData(
+                        {
+                          ...INITIAL_APP_DATA,
+                          ...JSON.parse(ev.target.result),
+                        },
+                        user,
+                      ),
+                    );
                   } catch {
                     alert("Invalid backup file");
                   }
@@ -2178,7 +2281,8 @@ export default function App({ user, onSignOut }) {
         computedAccounts={finState.computedAccounts}
         primaryAccountId={data.settings.primaryAccountId}
         emergencyReserve={data.emergencyReserve}
-        emergencyReserveBalance={finState.emergencyReserveBalance}
+        emergencyReserves={data.emergencyReserves}
+        reserveBalances={finState.emergencyReserves}
         categories={data.categories}
         editingTx={editingTx}
       />

@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { ArrowDownRight, ArrowLeftRight, ArrowUpRight } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { ArrowDownRight, ArrowLeftRight, ArrowUpRight, Check, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { formatINR } from '../engine/financeEngine';
 
 const EMPTY_TRANSACTIONS = [];
@@ -165,8 +165,29 @@ function BreakdownSection({ title, icon, color, groups, total, hideBalances }) {
   );
 }
 
-export default function CategoriesView({ data, selectedMonth, hideBalances }) {
+const EMPTY_CATEGORY_DRAFT = {
+  name: '',
+  type: 'expense',
+  icon: '•',
+  color: '#64748B',
+  subcategories: [],
+};
+
+export default function CategoriesView({
+  data,
+  selectedMonth,
+  hideBalances,
+  onChangeMonth,
+  onAddCategory,
+  onUpdateCategory,
+}) {
   const transactions = data.transactions || EMPTY_TRANSACTIONS;
+  const categories = data.categories || [];
+  const [categoryFormOpen, setCategoryFormOpen] = useState(false);
+  const [editingCategoryId, setEditingCategoryId] = useState(null);
+  const [categoryDraft, setCategoryDraft] = useState(EMPTY_CATEGORY_DRAFT);
+  const [subcategoryOrigins, setSubcategoryOrigins] = useState([]);
+  const [newSubcategory, setNewSubcategory] = useState('');
   const monthTransactions = useMemo(
     () => transactions.filter(transaction => transaction.date?.slice(0, 7) === selectedMonth),
     [transactions, selectedMonth],
@@ -199,11 +220,100 @@ export default function CategoriesView({ data, selectedMonth, hideBalances }) {
     year: 'numeric',
   });
 
+  const startNewCategory = () => {
+    setEditingCategoryId(null);
+    setCategoryDraft({ ...EMPTY_CATEGORY_DRAFT, subcategories: [] });
+    setSubcategoryOrigins([]);
+    setNewSubcategory('');
+    setCategoryFormOpen(true);
+  };
+
+  const startEditingCategory = (category) => {
+    setEditingCategoryId(category.id);
+    setCategoryDraft({
+      ...category,
+      subcategories: [...(category.subcategories || [])],
+    });
+    setSubcategoryOrigins([...(category.subcategories || [])]);
+    setNewSubcategory('');
+    setCategoryFormOpen(true);
+  };
+
+  const addDraftSubcategory = () => {
+    const name = newSubcategory.trim();
+    if (!name) return;
+    if (categoryDraft.subcategories.some((item) => item.toLowerCase() === name.toLowerCase())) {
+      alert('That subcategory already exists.');
+      return;
+    }
+    setCategoryDraft((draft) => ({
+      ...draft,
+      subcategories: [...draft.subcategories, name],
+    }));
+    setSubcategoryOrigins((origins) => [...origins, null]);
+    setNewSubcategory('');
+  };
+
+  const saveCategory = (event) => {
+    event.preventDefault();
+    const name = categoryDraft.name.trim();
+    const subcategories = categoryDraft.subcategories.map((item) => item.trim());
+    if (!name || !categoryDraft.icon.trim()) {
+      alert('Enter a category name and icon.');
+      return;
+    }
+    if (subcategories.some((item) => !item) ||
+      new Set(subcategories.map((item) => item.toLowerCase())).size !== subcategories.length) {
+      alert('Subcategories must be filled in and unique.');
+      return;
+    }
+    const saved = editingCategoryId
+      ? onUpdateCategory(
+          editingCategoryId,
+          {
+            name,
+            icon: categoryDraft.icon.trim(),
+            color: categoryDraft.color,
+            subcategories,
+          },
+          Object.fromEntries(
+            subcategoryOrigins
+              .map((oldName, index) => [oldName, subcategories[index]])
+              .filter(([oldName, newName]) => oldName && newName && oldName !== newName),
+          ),
+        )
+      : onAddCategory({
+          id: `custom_cat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          ...categoryDraft,
+          name,
+          icon: categoryDraft.icon.trim(),
+          subcategories,
+        });
+    if (saved) {
+      setCategoryFormOpen(false);
+      setEditingCategoryId(null);
+    }
+  };
+
   return (
     <div className="space-y-7">
-      <section>
-        <h1 className="text-xl font-extrabold tracking-tight">Categories</h1>
-        <p className="mt-1 text-xs hm-text-muted">Spending, income, and category details for {monthLabel}.</p>
+      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="text-xl font-extrabold tracking-tight">Categories</h1>
+          <p className="mt-1 text-xs hm-text-muted">Spending, income, and category details for {monthLabel}.</p>
+        </div>
+        <label className="text-[10px] font-bold uppercase tracking-wider hm-text-muted">
+          View month
+          <input
+            type="month"
+            aria-label="Choose categories month"
+            value={selectedMonth}
+            onChange={(event) => {
+              if (/^\d{4}-\d{2}$/.test(event.target.value)) onChangeMonth(event.target.value);
+            }}
+            className="hm-input mt-1 min-h-11 w-full rounded-xl px-3 py-2 text-xs sm:w-auto"
+          />
+        </label>
       </section>
 
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -267,6 +377,163 @@ export default function CategoriesView({ data, selectedMonth, hideBalances }) {
         {otherActivity.length > 0 && (
           <p className="mt-3 text-[11px] hm-text-muted">{otherActivity.length} other transaction{otherActivity.length === 1 ? '' : 's'} this month. Transfers are not treated as spending.</p>
         )}
+      </section>
+
+      <section className="space-y-4 rounded-2xl border hm-surface hm-border p-5">
+        <div className="flex flex-col gap-3 border-b hm-border pb-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-sm font-extrabold uppercase tracking-wider">Manage categories</h2>
+            <p className="mt-1 text-[11px] hm-text-muted">Add categories or edit their names, icons, colors, and subcategories.</p>
+          </div>
+          <button
+            type="button"
+            onClick={categoryFormOpen && !editingCategoryId ? () => setCategoryFormOpen(false) : startNewCategory}
+            className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl hm-btn-primary px-4 py-2 text-xs font-bold"
+          >
+            {categoryFormOpen && !editingCategoryId ? <X size={14} /> : <Plus size={14} />}
+            {categoryFormOpen && !editingCategoryId ? 'Close form' : 'Add category'}
+          </button>
+        </div>
+
+        {categoryFormOpen && (
+          <form onSubmit={saveCategory} className="grid grid-cols-1 gap-3 rounded-xl border hm-border hm-elevated p-4 sm:grid-cols-2">
+            <label className="text-[10px] font-bold uppercase hm-text-muted">
+              Category name
+              <input
+                required
+                maxLength={50}
+                value={categoryDraft.name}
+                onChange={(event) => setCategoryDraft({ ...categoryDraft, name: event.target.value })}
+                className="hm-input mt-1 min-h-11 w-full rounded-xl px-3 py-2 text-xs normal-case"
+              />
+            </label>
+            <label className="text-[10px] font-bold uppercase hm-text-muted">
+              Type
+              <select
+                value={categoryDraft.type}
+                disabled={Boolean(editingCategoryId)}
+                onChange={(event) => setCategoryDraft({ ...categoryDraft, type: event.target.value })}
+                className="hm-input mt-1 min-h-11 w-full rounded-xl px-3 py-2 text-xs normal-case disabled:opacity-70"
+              >
+                <option value="expense">Expense</option>
+                <option value="income">Income</option>
+              </select>
+              {editingCategoryId && <span className="mt-1 block normal-case">Type stays fixed to preserve ledger classification.</span>}
+            </label>
+            <label className="text-[10px] font-bold uppercase hm-text-muted">
+              Icon
+              <input
+                required
+                maxLength={6}
+                value={categoryDraft.icon}
+                onChange={(event) => setCategoryDraft({ ...categoryDraft, icon: event.target.value })}
+                className="hm-input mt-1 min-h-11 w-full rounded-xl px-3 py-2 text-sm normal-case"
+              />
+            </label>
+            <label className="text-[10px] font-bold uppercase hm-text-muted">
+              Color
+              <input
+                type="color"
+                value={categoryDraft.color}
+                onChange={(event) => setCategoryDraft({ ...categoryDraft, color: event.target.value })}
+                className="hm-input mt-1 h-11 w-full cursor-pointer rounded-xl p-1"
+              />
+            </label>
+            <div className="space-y-2 sm:col-span-2">
+              <p className="text-[10px] font-bold uppercase hm-text-muted">Subcategories</p>
+              {categoryDraft.subcategories.map((subcategory, index) => (
+                <div key={`${editingCategoryId || 'new'}-${index}`} className="flex gap-2">
+                  <input
+                    aria-label={`Subcategory ${index + 1}`}
+                    maxLength={50}
+                    value={subcategory}
+                    onChange={(event) => setCategoryDraft({
+                      ...categoryDraft,
+                      subcategories: categoryDraft.subcategories.map((item, itemIndex) =>
+                        itemIndex === index ? event.target.value : item,
+                      ),
+                    })}
+                    className="hm-input min-h-11 min-w-0 flex-1 rounded-xl px-3 py-2 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCategoryDraft({
+                        ...categoryDraft,
+                        subcategories: categoryDraft.subcategories.filter((_, itemIndex) => itemIndex !== index),
+                      });
+                      setSubcategoryOrigins((origins) => origins.filter((_, itemIndex) => itemIndex !== index));
+                    }}
+                    aria-label={`Remove ${subcategory || `subcategory ${index + 1}`}`}
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-rose-500/40 text-rose-500"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              ))}
+              <div className="flex gap-2">
+                <input
+                  value={newSubcategory}
+                  onChange={(event) => setNewSubcategory(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      addDraftSubcategory();
+                    }
+                  }}
+                  placeholder="Add a subcategory"
+                  className="hm-input min-h-11 min-w-0 flex-1 rounded-xl px-3 py-2 text-xs"
+                />
+                <button type="button" onClick={addDraftSubcategory} className="inline-flex min-h-11 items-center gap-1 rounded-xl border hm-border px-3 py-2 text-xs font-bold">
+                  <Plus size={13} /> Add
+                </button>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 border-t hm-border pt-3 sm:col-span-2">
+              <button type="button" onClick={() => setCategoryFormOpen(false)} className="min-h-11 rounded-xl border hm-border px-4 py-2 text-xs font-bold">Cancel</button>
+              <button type="submit" className="inline-flex min-h-11 items-center gap-1.5 rounded-xl hm-btn-primary px-4 py-2 text-xs font-extrabold">
+                <Check size={14} /> {editingCategoryId ? 'Save category' : 'Create category'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {['expense', 'income'].map((type) => {
+          const typeCategories = categories.filter((category) => category.type === type);
+          return (
+            <div key={type} className="space-y-2">
+              <h3 className="text-[10px] font-bold uppercase tracking-wider hm-text-muted">
+                {type} categories
+              </h3>
+              {typeCategories.map((category) => (
+                <div key={category.id} className="flex items-start justify-between gap-3 rounded-xl border hm-border p-3">
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-base" style={{ backgroundColor: `${category.color || '#64748B'}25`, color: category.color || '#64748B' }}>
+                      {category.icon || '•'}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-extrabold">{category.name}</p>
+                      <p className="mt-0.5 text-[10px] hm-text-muted">
+                        {(category.subcategories || []).length
+                          ? category.subcategories.join(' · ')
+                          : 'No subcategories'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => startEditingCategory(category)}
+                    aria-label={`Edit ${category.name} category`}
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border hm-border hm-text-muted"
+                  >
+                    <Pencil size={14} />
+                  </button>
+                </div>
+              ))}
+              {typeCategories.length === 0 && <p className="text-xs hm-text-muted">No {type} categories yet.</p>}
+            </div>
+          );
+        })}
       </section>
 
     </div>

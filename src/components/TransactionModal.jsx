@@ -38,7 +38,8 @@ export default function TransactionModal({
   computedAccounts,
   primaryAccountId = '',
   emergencyReserve = { name: 'Emergency Reserve', sourceAccountId: 'liquid_mf' },
-  emergencyReserveBalance = 0,
+  emergencyReserves = [],
+  reserveBalances = [],
   categories,
   editingTx = null,
   showAccountBalances = true
@@ -59,7 +60,7 @@ export default function TransactionModal({
   });
   const [toAccountId, setToAccountId] = useState(() =>
     editingTx?.isEmergencyReserveContribution || editingTx?.toAccountId === 'liquid_mf'
-      ? 'emergency_reserve'
+      ? `reserve:${editingTx?.emergencyReserveId || emergencyReserves[0]?.id || 'reserve_default'}`
       : editingTx?.toAccountId || '',
   );
   const [categoryId, setCategoryId] = useState(() => editingTx?.categoryId || '');
@@ -113,16 +114,20 @@ export default function TransactionModal({
     );
     return [
       ...otherBanksAndCash,
-      {
-        id: 'emergency_reserve',
-        name: emergencyReserve.name || 'Emergency Reserve',
-        nickname: 'Locked reserve',
-        brand: 'liquid',
-        type: 'emergency_reserve',
-        currentBalance: emergencyReserveBalance || 0,
-      }
+      ...(emergencyReserves.length
+        ? emergencyReserves
+        : [{ id: 'reserve_default', ...emergencyReserve }]).map((reserve) => ({
+          id: `reserve:${reserve.id}`,
+          name: reserve.name || 'Emergency Reserve',
+          nickname: 'Locked reserve',
+          brand: 'liquid',
+          type: 'emergency_reserve',
+          currentBalance: reserveBalances.find((item) => item.id === reserve.id)?.balance ??
+            reserve.amount ?? 0,
+          reserve,
+        }))
     ];
-  }, [computedAccounts, type, selectedAccountId, emergencyReserve, emergencyReserveBalance]);
+  }, [computedAccounts, type, selectedAccountId, emergencyReserve, emergencyReserves, reserveBalances]);
 
   const selectedToAccountId = allowedDestinationTabs.some(dest => dest.id === toAccountId)
     ? toAccountId
@@ -256,11 +261,11 @@ export default function TransactionModal({
       (type === 'transfer'
         ? `${sourceAcc?.name || 'Bank'} → ${destObj?.name || 'Emergency Reserve'}`
         : '');
-    const isEmergencyReserveContribution =
-      type === 'transfer' && selectedToAccountId === 'emergency_reserve';
-    const actualDestinationId = isEmergencyReserveContribution
-      ? emergencyReserve.sourceAccountId || 'liquid_mf'
-      : selectedToAccountId;
+    const selectedReserve = type === 'transfer'
+      ? allowedDestinationTabs.find((destination) => destination.id === selectedToAccountId)?.reserve
+      : null;
+    const isEmergencyReserveContribution = Boolean(selectedReserve);
+    const actualDestinationId = selectedReserve?.sourceAccountId || selectedToAccountId;
 
     onSave({
       id: editingTx?.id,
@@ -271,6 +276,7 @@ export default function TransactionModal({
       accountId: selectedAccountId,
       toAccountId: type === 'transfer' ? actualDestinationId : null,
       isEmergencyReserveContribution,
+      ...(selectedReserve ? { emergencyReserveId: selectedReserve.id } : {}),
       categoryId: type === 'transfer'
         ? 'transfer'
         : isLinkedContributionEdit

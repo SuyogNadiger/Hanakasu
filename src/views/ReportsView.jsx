@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Archive, Pencil, Check, Plus, RotateCcw, X, Trash2 } from 'lucide-react';
+import { Archive, Pencil, Check, Plus, RotateCcw, X, Trash2, Settings } from 'lucide-react';
 import { formatINR, getTodayISO } from '../engine/financeEngine';
 import { BrandLogo } from '../components/Sidebar';
 import { hasManualCurrentValue } from '../engine/linkedContributions';
@@ -18,16 +18,22 @@ export default function ReportsView({
   onDeleteArchivedInvestment
 }) {
   const [reserveSettingsOpen, setReserveSettingsOpen] = useState(false);
+  const [reserveMode, setReserveMode] = useState('menu');
+  const [selectedReserveId, setSelectedReserveId] = useState('');
   const [reserveDraft, setReserveDraft] = useState({
-    name: data.emergencyReserve?.name || 'Emergency Reserve',
-    sourceAccountId: data.emergencyReserve?.sourceAccountId || 'liquid_mf',
-    amount: data.emergencyReserve?.amount ?? 0,
+    id: '',
+    name: '',
+    sourceAccountId: 'liquid_mf',
+    amount: '',
   });
   const [withdrawalAmount, setWithdrawalAmount] = useState('');
   const bankAccounts = finState.computedAccounts.filter((account) => account.type === 'bank');
   const activeInvestments = (data.investments || []).filter((investment) => !investment.isArchived);
   const archivedInvestments = (data.investments || []).filter((investment) => investment.isArchived);
   const [withdrawalAccountId, setWithdrawalAccountId] = useState(bankAccounts[0]?.id || '');
+  const reserveList = data.emergencyReserves?.length
+    ? data.emergencyReserves
+    : [{ id: 'reserve_default', ...(data.emergencyReserve || {}) }];
 
   const [editingInvId, setEditingInvId] = useState(null);
   const [invDraft, setInvDraft] = useState({});
@@ -49,20 +55,10 @@ export default function ReportsView({
     allSpendableLiquidBalance,
     liquidMfBalance,
     emergencyReserveBalance,
-    emergencyReserveShortfall,
     totalInvestedCost,
     totalInvestmentValue,
     computedAccounts
   } = finState;
-  const reserveSourceId = data.emergencyReserve?.sourceAccountId;
-  const reserveSourceAccount = (data.accounts || []).find((account) => account.id === reserveSourceId);
-  const reserveSourceName = reserveSourceId === 'liquid_mf'
-    ? 'Liquid fund'
-    : reserveSourceAccount?.name
-      ? `${reserveSourceAccount.name}${reserveSourceAccount.isArchived ? ' (archived)' : ''}`
-      : reserveSourceId
-        ? 'Unavailable source'
-        : 'Not specified';
   const fundingAccounts = computedAccounts.filter((account) => account.type !== 'credit');
   const preferredSipAccount =
     fundingAccounts.find((account) => Number(account.currentBalance) > 0) ||
@@ -73,6 +69,26 @@ export default function ReportsView({
   const reserveDraftSourceIsAvailable =
     reserveDraft.sourceAccountId === 'liquid_mf' ||
     bankAccounts.some((account) => account.id === reserveDraft.sourceAccountId);
+  const selectedReserveState = finState.emergencyReserves?.find(
+    (reserve) => reserve.id === selectedReserveId,
+  );
+  const sourceNameFor = (sourceId) => sourceId === 'liquid_mf'
+    ? 'Liquid fund'
+    : (data.accounts || []).find((account) => account.id === sourceId)?.name || 'Unavailable source';
+
+  const openReserveAction = (mode) => {
+    const reserve = reserveList[0];
+    setReserveMode(mode);
+    setSelectedReserveId(reserve?.id || '');
+    setReserveDraft(reserve ? { ...reserve } : {
+      id: '',
+      name: '',
+      sourceAccountId: 'liquid_mf',
+      amount: '',
+    });
+    setWithdrawalAmount('');
+    setReserveSettingsOpen(true);
+  };
 
   return (
     <div className="space-y-8 sm:space-y-10">
@@ -117,7 +133,7 @@ export default function ReportsView({
               <span className="font-mono-num text-xl font-extrabold mt-1 block">
                 {formatINR(emergencyReserveBalance, hideBalances, true)}
               </span>
-              <span className="text-[10px] hm-text-muted">Locked in {reserveSourceName}</span>
+              <span className="text-[10px] hm-text-muted">Across {reserveList.length} reserve{reserveList.length === 1 ? '' : 's'}</span>
             </div>
 
             <div className="pl-3 sm:pl-4">
@@ -132,37 +148,49 @@ export default function ReportsView({
         </div>
       </section>
 
-      <section className="flex flex-col gap-4 rounded-2xl border hm-surface hm-border p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex min-w-0 items-center gap-3.5">
-          <BrandLogo brand="liquid" size={34} />
-          <div className="min-w-0">
-            <span className="text-[10px] font-bold uppercase tracking-widest hm-text-muted block">
-              Locked reserve
-            </span>
-            <h2 className="truncate text-sm font-extrabold">{data.emergencyReserve?.name || 'Emergency Reserve'}</h2>
-            <p className="text-[11px] hm-text-muted">Saved in {reserveSourceName} · excluded from spendable balances</p>
+      <section className="space-y-3 rounded-2xl border hm-surface hm-border p-4">
+        <div className="flex items-center justify-between gap-3 border-b hm-border pb-3">
+          <div>
+            <h2 className="text-sm font-extrabold uppercase tracking-wider">Locked reserve</h2>
+            <p className="text-[11px] hm-text-muted">Excluded from spendable balances</p>
           </div>
-        </div>
-        <div className="flex items-center justify-between gap-4 sm:justify-end">
-          <span className="font-mono-num text-xl font-extrabold">
-            {formatINR(emergencyReserveBalance, hideBalances, true)}
-          </span>
           <button
             type="button"
-            onClick={() => {
-              setReserveDraft({
-                name: data.emergencyReserve?.name || 'Emergency Reserve',
-                sourceAccountId: data.emergencyReserve?.sourceAccountId || 'liquid_mf',
-                amount: data.emergencyReserve?.amount ?? 0,
-              });
-              setReserveSettingsOpen(true);
-            }}
-            aria-label="Edit reserve settings and withdrawals"
-            title="Edit reserve settings and withdrawals"
-            className="rounded-lg border hm-elevated hm-border p-2 hm-text-muted cursor-pointer"
+            onClick={() => openReserveAction('menu')}
+            aria-label="Reserve options"
+            title="Reserve options"
+            className="flex h-11 w-11 items-center justify-center rounded-xl border hm-elevated hm-border hm-text-muted"
           >
-            <Pencil size={15} />
+            <Settings size={17} />
           </button>
+        </div>
+        {reserveList.length === 0 ? (
+          <p className="py-3 text-xs hm-text-muted">No reserves yet. Use the settings button to create one.</p>
+        ) : reserveList.map((reserve) => {
+          const reserveState = finState.emergencyReserves?.find((item) => item.id === reserve.id);
+          return (
+            <div key={reserve.id} className="flex items-center justify-between gap-3 py-2">
+              <div className="flex min-w-0 items-center gap-3">
+                <BrandLogo brand="liquid" size={32} />
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-extrabold">{reserve.name || 'Emergency Reserve'}</p>
+                  <p className="text-[11px] hm-text-muted">Saved in {sourceNameFor(reserve.sourceAccountId)}</p>
+                  {reserveState?.shortfall > 0 && (
+                    <p className="text-[10px] text-amber-500">
+                      Short by {formatINR(reserveState.shortfall, hideBalances)}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <span className="shrink-0 font-mono-num text-sm font-extrabold">
+                {formatINR(reserveState?.balance || 0, hideBalances, true)}
+              </span>
+            </div>
+          );
+        })}
+        <div className="flex justify-between border-t hm-border pt-3 text-xs font-bold">
+          <span>Total locked</span>
+          <span className="font-mono-num">{formatINR(emergencyReserveBalance, hideBalances, true)}</span>
         </div>
       </section>
 
@@ -179,8 +207,8 @@ export default function ReportsView({
           <div className="max-h-[90vh] w-full max-w-2xl space-y-5 overflow-y-auto rounded-2xl border hm-surface hm-border p-5 shadow-2xl">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-sm font-extrabold uppercase tracking-wider">Reserve settings</h2>
-                <p className="mt-1 text-[11px] hm-text-muted">Edit the lock or withdraw reserve funds to a bank.</p>
+                <h2 className="text-sm font-extrabold uppercase tracking-wider">Locked reserve</h2>
+                <p className="mt-1 text-[11px] hm-text-muted">Manage named reserves and withdrawals.</p>
               </div>
               <button
                 type="button"
@@ -192,125 +220,100 @@ export default function ReportsView({
               </button>
             </div>
 
-            {emergencyReserveShortfall > 0 && (
-              <p role="alert" className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
-                The configured reserve exceeds its source balance by {formatINR(emergencyReserveShortfall)}. The unavailable portion is not counted in net worth.
-              </p>
-            )}
-
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (onUpdateEmergencyReserve(reserveDraft)) {
-                  setReserveDraft({ ...reserveDraft, amount: Number(reserveDraft.amount) });
-                  setReserveSettingsOpen(false);
-                }
-              }}
-              className="grid grid-cols-1 gap-3 border-t hm-border pt-4 sm:grid-cols-2"
-            >
-              <label className="text-[10px] font-bold uppercase hm-text-muted">
-                Reserve name
-                <input
-                  required
-                  value={reserveDraft.name}
-                  onChange={(event) => setReserveDraft({ ...reserveDraft, name: event.target.value })}
-                  className="hm-input mt-1 min-h-11 w-full rounded-lg px-2.5 py-2 text-xs normal-case"
-                />
-              </label>
-              <label className="text-xs font-bold hm-text-muted">
-                Saved in
-                <select
-                  required
-                  value={reserveDraft.sourceAccountId}
-                  onChange={(event) => setReserveDraft({ ...reserveDraft, sourceAccountId: event.target.value })}
-                  className="hm-input mt-1 min-h-11 w-full rounded-lg px-2.5 py-2 text-xs normal-case"
-                >
-                  {!reserveDraftSourceIsAvailable && (
-                    <option value={reserveDraft.sourceAccountId} disabled>
-                      Saved source unavailable — choose a valid source
-                    </option>
-                  )}
-                  <option value="liquid_mf">Liquid fund</option>
-                  {bankAccounts.map((account) => (
-                    <option key={account.id} value={account.id}>{account.name}</option>
-                  ))}
-                </select>
-                {!reserveDraftSourceIsAvailable && (
-                  <span className="mt-1 block text-[11px] font-medium normal-case text-amber-500">
-                    The saved source is no longer available. Choose a liquid fund or active bank account.
-                  </span>
-                )}
-              </label>
-              <label className="text-xs font-bold hm-text-muted">
-                Amount to lock
-                <input
-                  required
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={reserveDraft.amount}
-                  onChange={(event) => setReserveDraft({ ...reserveDraft, amount: event.target.value })}
-                  className="hm-input mt-1 min-h-11 w-full rounded-lg px-2.5 py-2 text-xs normal-case"
-                />
-              </label>
-
-              <div className="flex items-end sm:col-span-2">
-                <button type="submit" className="min-h-11 rounded-lg hm-btn-primary px-3 py-2 text-xs font-bold cursor-pointer">
-                  Save reserve settings
+            {reserveMode === 'menu' && (
+              <div className="grid gap-2 sm:grid-cols-3">
+                <button type="button" onClick={() => openReserveAction('edit')} className="min-h-11 rounded-xl border hm-border px-3 py-2 text-xs font-bold">
+                  <Pencil size={14} className="mr-1.5 inline" /> Edit reserve
+                </button>
+                <button type="button" onClick={() => openReserveAction('withdraw')} className="min-h-11 rounded-xl border hm-border px-3 py-2 text-xs font-bold">
+                  Withdraw
+                </button>
+                <button type="button" onClick={() => {
+                  setReserveMode('create');
+                  setReserveDraft({ id: '', name: '', sourceAccountId: 'liquid_mf', amount: '' });
+                }} className="min-h-11 rounded-xl hm-btn-primary px-3 py-2 text-xs font-bold">
+                  <Plus size={14} className="mr-1.5 inline" /> Create reserve
                 </button>
               </div>
-            </form>
+            )}
 
-            <form
-              onSubmit={(event) => {
+            {['edit', 'withdraw'].includes(reserveMode) && reserveList.length > 1 && (
+              <label className="block text-[10px] font-bold uppercase hm-text-muted">
+                Select reserve
+                <select
+                  value={selectedReserveId}
+                  onChange={(event) => {
+                    const id = event.target.value;
+                    setSelectedReserveId(id);
+                    const reserve = reserveList.find((item) => item.id === id);
+                    if (reserve) setReserveDraft({ ...reserve });
+                  }}
+                  className="hm-input mt-1 min-h-11 w-full rounded-lg px-2.5 py-2 text-xs normal-case"
+                >
+                  {reserveList.map((reserve) => (
+                    <option key={reserve.id} value={reserve.id}>{reserve.name}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            {['edit', 'create'].includes(reserveMode) && (
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (onUpdateEmergencyReserve(reserveDraft)) setReserveSettingsOpen(false);
+                }}
+                className="grid grid-cols-1 gap-3 border-t hm-border pt-4 sm:grid-cols-2"
+              >
+                <label className="text-[10px] font-bold uppercase hm-text-muted">
+                  Reserve name
+                  <input required value={reserveDraft.name} onChange={(event) => setReserveDraft({ ...reserveDraft, name: event.target.value })} className="hm-input mt-1 min-h-11 w-full rounded-lg px-2.5 py-2 text-xs normal-case" />
+                </label>
+                <label className="text-xs font-bold hm-text-muted">
+                  Saved in
+                  <select required value={reserveDraft.sourceAccountId} onChange={(event) => setReserveDraft({ ...reserveDraft, sourceAccountId: event.target.value })} className="hm-input mt-1 min-h-11 w-full rounded-lg px-2.5 py-2 text-xs normal-case">
+                    {!reserveDraftSourceIsAvailable && <option value={reserveDraft.sourceAccountId} disabled>Saved source unavailable — choose a valid source</option>}
+                    <option value="liquid_mf">Liquid fund</option>
+                    {bankAccounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
+                  </select>
+                </label>
+                <label className="text-xs font-bold hm-text-muted">
+                  Amount to lock
+                  <input required type="number" min="0" step="0.01" value={reserveDraft.amount} onChange={(event) => setReserveDraft({ ...reserveDraft, amount: event.target.value })} className="hm-input mt-1 min-h-11 w-full rounded-lg px-2.5 py-2 text-xs normal-case" />
+                </label>
+                <button type="submit" className="min-h-11 self-end rounded-lg hm-btn-primary px-3 py-2 text-xs font-bold">
+                  {reserveMode === 'create' ? 'Create reserve' : 'Save changes'}
+                </button>
+              </form>
+            )}
+
+            {reserveMode === 'withdraw' && (
+              <form onSubmit={(event) => {
                 event.preventDefault();
-                if (onWithdrawEmergencyReserve(Number(withdrawalAmount), withdrawalAccountId)) {
+                if (onWithdrawEmergencyReserve(selectedReserveId, Number(withdrawalAmount), withdrawalAccountId)) {
                   setWithdrawalAmount('');
                   setReserveSettingsOpen(false);
                 }
-              }}
-              className="grid grid-cols-1 gap-3 border-t hm-border pt-4 sm:grid-cols-[1fr_1fr_auto]"
-            >
-              <label className="text-[10px] font-bold uppercase hm-text-muted">
-                Withdraw to bank
-                <select
-                  required
-                  value={withdrawalAccountId}
-                  onChange={(event) => setWithdrawalAccountId(event.target.value)}
-                  className="hm-input mt-1 w-full rounded-lg px-2.5 py-2 text-xs normal-case"
-                >
-                  <option value="" disabled>Select destination bank</option>
-                  {bankAccounts.map((account) => (
-                    <option key={account.id} value={account.id}>{account.name}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="text-[10px] font-bold uppercase hm-text-muted">
-                Withdrawal amount
-                <input
-                  required
-                  type="number"
-                  min="0.01"
-                  max={emergencyReserveBalance}
-                  step="0.01"
-                  value={withdrawalAmount}
-                  onChange={(event) => setWithdrawalAmount(event.target.value)}
-                  className="hm-input mt-1 min-h-11 w-full rounded-lg px-2.5 py-2 text-xs normal-case"
-                />
-              </label>
-              <button
-                type="submit"
-                disabled={!bankAccounts.length || emergencyReserveBalance <= 0}
-                className="min-h-11 rounded-lg hm-btn-primary px-3 py-2 text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                Withdraw reserve
-              </button>
-              {!bankAccounts.length && (
+              }} className="grid grid-cols-1 gap-3 border-t hm-border pt-4 sm:grid-cols-2">
                 <p className="text-xs hm-text-muted sm:col-span-2">
-                  Add a bank account before withdrawing the reserve.
+                  Available to withdraw: {formatINR(selectedReserveState?.balance || 0, hideBalances)}
                 </p>
-              )}
-            </form>
+                <label className="text-[10px] font-bold uppercase hm-text-muted">
+                  Withdraw to bank
+                  <select required value={withdrawalAccountId} onChange={(event) => setWithdrawalAccountId(event.target.value)} className="hm-input mt-1 min-h-11 w-full rounded-lg px-2.5 py-2 text-xs normal-case">
+                    {bankAccounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
+                  </select>
+                </label>
+                <label className="text-[10px] font-bold uppercase hm-text-muted">
+                  Withdrawal amount
+                  <input required type="number" min="0.01" max={selectedReserveState?.balance || 0} step="0.01" value={withdrawalAmount} onChange={(event) => setWithdrawalAmount(event.target.value)} className="hm-input mt-1 min-h-11 w-full rounded-lg px-2.5 py-2 text-xs normal-case" />
+                </label>
+                <button type="submit" disabled={!bankAccounts.length || !selectedReserveState?.balance} className="min-h-11 rounded-lg hm-btn-primary px-3 py-2 text-xs font-bold disabled:opacity-50">
+                  Withdraw reserve
+                </button>
+                {!bankAccounts.length && <p className="text-xs hm-text-muted sm:col-span-2">Add a bank account before withdrawing a reserve.</p>}
+              </form>
+            )}
           </div>
         </div>
       )}
@@ -327,16 +330,6 @@ export default function ReportsView({
                 Current portfolio value {formatINR(totalInvestmentValue, hideBalances, true)} · Invested {formatINR(totalInvestedCost, hideBalances, true)}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setInvestmentFormOpen((open) => !open)}
-              aria-expanded={investmentFormOpen}
-              aria-controls="add-investment-form"
-              className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl hm-btn-primary px-4 py-2 text-xs font-bold cursor-pointer"
-            >
-              {investmentFormOpen ? <X size={14} /> : <Plus size={14} />}
-              {investmentFormOpen ? 'Close form' : 'Add fund / stock'}
-            </button>
           </div>
 
           <div className="divide-y hm-border border-b">
@@ -518,6 +511,19 @@ export default function ReportsView({
               </div>
             </details>
           )}
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => setInvestmentFormOpen((open) => !open)}
+              aria-expanded={investmentFormOpen}
+              aria-controls="add-investment-form"
+              className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl hm-btn-primary px-4 py-2 text-xs font-bold cursor-pointer"
+            >
+              {investmentFormOpen ? <X size={14} /> : <Plus size={14} />}
+              {investmentFormOpen ? 'Close form' : 'Add fund / stock'}
+            </button>
+          </div>
 
           {/* Simple Add Holding Row */}
           <form

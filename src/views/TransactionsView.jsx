@@ -10,6 +10,37 @@ import {
 } from '../engine/financeEngine';
 import { BrandLogo } from '../components/Sidebar';
 
+function toISODate(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function getExportRange(preset, now = new Date()) {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (preset === 'this-month') {
+    return { start: toISODate(new Date(today.getFullYear(), today.getMonth(), 1)), end: toISODate(today) };
+  }
+  if (preset === 'last-month') {
+    return {
+      start: toISODate(new Date(today.getFullYear(), today.getMonth() - 1, 1)),
+      end: toISODate(new Date(today.getFullYear(), today.getMonth(), 0)),
+    };
+  }
+  if (preset === 'last-3-months') {
+    const start = new Date(today);
+    start.setDate(1);
+    start.setMonth(start.getMonth() - 3);
+    start.setDate(Math.min(today.getDate(), new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate()));
+    return { start: toISODate(start), end: toISODate(today) };
+  }
+  if (preset === 'last-year') {
+    const year = today.getFullYear() - 1;
+    return { start: `${year}-01-01`, end: `${year}-12-31` };
+  }
+  const yearAgo = new Date(today);
+  yearAgo.setFullYear(yearAgo.getFullYear() - 1);
+  return { start: toISODate(yearAgo), end: toISODate(today) };
+}
+
 export default function TransactionsView({
   data,
   hideBalances,
@@ -29,6 +60,8 @@ export default function TransactionsView({
   const [accountFilter, setAccountFilter] = useState('all');
   const [starredOnly, setStarredOnly] = useState(false);
   const [unresolvedOnly, setUnresolvedOnly] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportRange, setExportRange] = useState(() => getExportRange('this-month'));
 
   // Gear Menu Dropdown State
   const [openGearId, setOpenGearId] = useState(null);
@@ -175,26 +208,79 @@ export default function TransactionsView({
     setSplitModalTx(null);
   };
 
-  const exportCSV = () => {
-    const headers = ['Date', 'Time', 'Type', 'Category', 'Subcategory', 'Narrative', 'Account', 'Amount', 'Starred'];
-    const rows = filtered.map(tx => [
-      tx.date,
-      tx.time || '',
-      tx.type,
-      `"${getCategory(tx.categoryId)?.name || tx.type}"`,
-      `"${tx.subcategory || ''}"`,
-      `"${(tx.description || '').replace(/"/g, '""')}"`,
-      `"${getAccount(tx.accountId).name}"`,
-      tx.amount,
-      tx.starred ? 'Yes' : 'No'
+  const exportPDF = async () => {
+    if (!exportRange.start || !exportRange.end || exportRange.start > exportRange.end) {
+      alert('Choose a valid date range.');
+      return;
+    }
+    const exportTransactions = [...transactions]
+      .filter((tx) => tx.date >= exportRange.start && tx.date <= exportRange.end)
+      .sort(compareTransactionsByDateTimeDesc);
+    const rows = exportTransactions.map((tx) => {
+      const category = getCategory(tx.categoryId)?.name || tx.type;
+      const destination = tx.toAccountId ? getAccount(tx.toAccountId).name : '';
+      return [
+        tx.date,
+        tx.time || '',
+        tx.type,
+        category,
+        tx.subcategory || '',
+        tx.description || '',
+        getAccount(tx.accountId).name,
+        destination,
+        `INR ${Number(tx.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+        tx.paymentMethod || '',
+        tx.starred ? 'Yes' : 'No',
+      ];
+    });
+    const [{ jsPDF }, { default: autoTable }] = await Promise.all([
+      import('jspdf'),
+      import('jspdf-autotable'),
     ]);
-    const csv = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `hanakasu-Mantri-ledger.csv`;
-    a.click();
+    const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+    pdf.setFontSize(16);
+    pdf.setFont('helvetica', 'bold');
+    pdf.text('Hanakasu Mantri - Ledger', 14, 16);
+    pdf.setFontSize(9);
+    pdf.setFont('helvetica', 'normal');
+    pdf.text(
+      `Transactions: ${exportRange.start} to ${exportRange.end}  |  ${exportTransactions.length} entries`,
+      14,
+      22,
+    );
+    autoTable(pdf, {
+      startY: 27,
+      head: [['Date', 'Time', 'Type', 'Category', 'Subcategory', 'Description', 'From', 'To', 'Amount', 'Payment method', 'Starred']],
+      body: rows.length ? rows : [['', '', '', '', '', 'No transactions in this date range.', '', '', '', '', '']],
+      theme: 'grid',
+      styles: { font: 'helvetica', fontSize: 7, cellPadding: 2, overflow: 'linebreak', valign: 'middle' },
+      headStyles: { fillColor: [55, 39, 69], textColor: [255, 255, 255], fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [245, 242, 248] },
+      columnStyles: {
+        0: { cellWidth: 19 },
+        1: { cellWidth: 17 },
+        2: { cellWidth: 17 },
+        3: { cellWidth: 25 },
+        4: { cellWidth: 25 },
+        5: { cellWidth: 45 },
+        6: { cellWidth: 25 },
+        7: { cellWidth: 25 },
+        8: { cellWidth: 25, halign: 'right' },
+        9: { cellWidth: 24 },
+        10: { cellWidth: 13 },
+      },
+      didDrawPage: () => {
+        pdf.setFontSize(8);
+        pdf.text(
+          `Page ${pdf.getNumberOfPages()}`,
+          pdf.internal.pageSize.getWidth() - 14,
+          pdf.internal.pageSize.getHeight() - 7,
+          { align: 'right' },
+        );
+      },
+    });
+    pdf.save(`hanakasu-mantri-ledger-${exportRange.start}-to-${exportRange.end}.pdf`);
+    setExportOpen(false);
   };
 
   return (
@@ -257,9 +343,10 @@ export default function TransactionsView({
 
           <div className="flex items-center gap-2">
             <button
-              onClick={exportCSV}
+              onClick={() => setExportOpen(true)}
               className="p-2.5 rounded-2xl border hm-surface hm-border text-xs font-bold cursor-pointer"
-              title="Export CSV"
+              title="Download PDF ledger"
+              aria-label="Download PDF ledger"
             >
               <Download size={15} />
             </button>
@@ -410,7 +497,24 @@ export default function TransactionsView({
                         className="relative p-3 rounded-2xl hover:bg-[#412D15]/15 hm-hover-surface transition flex items-center justify-between gap-3"
                       >
                         {/* Left: Category Circle + Compact Info */}
-                        <div className="flex items-center gap-3.5 min-w-0">
+                        <div
+                          role="button"
+                          tabIndex={hasArchivedAccount ? -1 : 0}
+                          aria-label={`Edit transaction: ${primaryTitle}`}
+                          onClick={() => {
+                            if (!hasArchivedAccount) onEditTx(tx);
+                          }}
+                          onKeyDown={(event) => {
+                            if (
+                              !hasArchivedAccount &&
+                              (event.key === 'Enter' || event.key === ' ')
+                            ) {
+                              event.preventDefault();
+                              onEditTx(tx);
+                            }
+                          }}
+                          className={`flex min-w-0 flex-1 items-center gap-3.5 ${hasArchivedAccount ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'}`}
+                        >
                           <div
                             className="w-10 h-10 rounded-full flex items-center justify-center text-base shrink-0 text-white font-bold shadow-xs"
                             style={{ backgroundColor: cat?.color || '#412D15' }}
@@ -450,7 +554,24 @@ export default function TransactionsView({
 
                         {/* Right: Amount, Time & Single Settings Gear Icon */}
                         <div className="flex items-center gap-2.5 shrink-0">
-                          <div className="text-right">
+                          <div
+                            role="button"
+                            tabIndex={hasArchivedAccount ? -1 : 0}
+                            aria-label={`Edit transaction amount ${formatINR(tx.amount)}`}
+                            onClick={() => {
+                              if (!hasArchivedAccount) onEditTx(tx);
+                            }}
+                            onKeyDown={(event) => {
+                              if (
+                                !hasArchivedAccount &&
+                                (event.key === 'Enter' || event.key === ' ')
+                              ) {
+                                event.preventDefault();
+                                onEditTx(tx);
+                              }
+                            }}
+                            className={`text-right ${hasArchivedAccount ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'}`}
+                          >
                             <span
                               className={`font-mono-num text-sm font-extrabold block ${
                                 isPos
@@ -559,6 +680,56 @@ export default function TransactionsView({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {exportOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs">
+          <section role="dialog" aria-modal="true" aria-labelledby="ledger-export-title" className="w-full max-w-md space-y-4 rounded-2xl border hm-surface hm-border p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="ledger-export-title" className="text-base font-extrabold">Download ledger PDF</h2>
+                <p className="mt-1 text-xs hm-text-muted">Choose a date range to download a styled PDF ledger.</p>
+              </div>
+              <button type="button" onClick={() => setExportOpen(false)} aria-label="Close PDF export" className="rounded-lg p-2 hm-text-muted">
+                <X size={17} />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {[
+                ['this-month', 'This month'],
+                ['last-month', 'Last month'],
+                ['last-3-months', 'Last 3 months'],
+                ['last-year-from-today', 'Last 1 year'],
+                ['last-year', 'Last year'],
+              ].map(([preset, label]) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setExportRange(getExportRange(preset))}
+                  className="min-h-11 rounded-xl border hm-border px-2 py-2 text-[11px] font-bold hover:hm-elevated"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="text-[10px] font-bold uppercase hm-text-muted">
+                From
+                <input type="date" value={exportRange.start} onChange={(event) => setExportRange({ ...exportRange, start: event.target.value })} className="hm-input mt-1 min-h-11 w-full rounded-xl px-3 py-2 text-xs" />
+              </label>
+              <label className="text-[10px] font-bold uppercase hm-text-muted">
+                To
+                <input type="date" value={exportRange.end} onChange={(event) => setExportRange({ ...exportRange, end: event.target.value })} className="hm-input mt-1 min-h-11 w-full rounded-xl px-3 py-2 text-xs" />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 border-t hm-border pt-3">
+              <button type="button" onClick={() => setExportOpen(false)} className="min-h-11 rounded-xl border hm-border px-4 py-2 text-xs font-bold">Cancel</button>
+              <button type="button" onClick={exportPDF} className="inline-flex min-h-11 items-center gap-2 rounded-xl hm-btn-primary px-4 py-2 text-xs font-extrabold">
+                <Download size={14} /> Create PDF
+              </button>
+            </div>
+          </section>
         </div>
       )}
 
